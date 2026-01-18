@@ -1,0 +1,742 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
+import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST } from '../constants';
+import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
+import { chatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
+
+interface StudentPortalProps {
+  isUnlocked: boolean;
+  lessonManifest: LessonManifest | null;
+  onBack: () => void;
+}
+
+// Add Web Speech API type definition
+declare global {
+  interface Window {
+    SpeechRecognition: any;
+    webkitSpeechRecognition: any;
+  }
+}
+
+const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifest, onBack }) => {
+  const [currentState, setCurrentState] = useState<StudentState>(StudentState.SETUP);
+  const [config, setConfig] = useState<AdventureConfig>({ characterType: '', environment: '', visualStyle: '' });
+  
+  // Setup selections
+  const [selectedAvatar, setSelectedAvatar] = useState<OptionItem>(AVATAR_OPTIONS[0]);
+  const [selectedEnv, setSelectedEnv] = useState<OptionItem>(ENVIRONMENT_OPTIONS[0]);
+  const [selectedStyle, setSelectedStyle] = useState<OptionItem>(STYLE_OPTIONS[0]);
+
+  // Adventure State
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [inputValue, setInputValue] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isImageLoading, setIsImageLoading] = useState(false); // New state for image loading animation
+  const [isListening, setIsListening] = useState(false);
+  const [currentImage, setCurrentImage] = useState<string>(selectedEnv.image || '');
+  const [badges, setBadges] = useState<Badge[]>(INITIAL_BADGES);
+  
+  // Badge/Reward State
+  const [newBadge, setNewBadge] = useState<Badge | null>(null);
+  
+  // Dev / Prototype State
+  const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
+  // Default to MOCK only if nothing passed in props
+  const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest || MOCK_LESSON_MANIFEST);
+  
+  // Pre-loaded image state
+  const [preloadedImage, setPreloadedImage] = useState<string | null>(null);
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
+
+  // We need a ref to access the latest handleSendMessage logic inside the speech callback
+  // Initialized with null to satisfy TypeScript requirement for argument
+  const handleSendMessageRef = useRef<((text?: string) => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    handleSendMessageRef.current = handleSendMessage;
+  });
+
+  // Auto-focus Input whenever loading finishes
+  useEffect(() => {
+    if (!isLoading && currentState === StudentState.ADVENTURE) {
+        // Small timeout to allow DOM updates (e.g. disabled attribute removal)
+        setTimeout(() => {
+            inputRef.current?.focus();
+        }, 10);
+    }
+  }, [isLoading, currentState]);
+
+  // Initialize Speech Recognition
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false; // Stop after one sentence
+      recognition.interimResults = false;
+      recognition.lang = 'en-US';
+      
+      recognition.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setIsListening(false);
+        // Auto-send when speaking stops
+        if (handleSendMessageRef.current) {
+          handleSendMessageRef.current(transcript);
+        }
+      };
+      
+      recognition.onerror = (event: any) => {
+        console.error("Speech recognition error", event.error);
+        setIsListening(false);
+      };
+      
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+    }
+  }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  useEffect(() => {
+    // Priority: Props Manifest > Existing Local > Mock
+    if (lessonManifest) {
+      setLocalManifest(lessonManifest);
+    }
+  }, [lessonManifest]);
+
+  useEffect(() => {
+    // If we are waiting and it gets unlocked, move to adventure
+    if (currentState === StudentState.WAITING && isUnlocked && localManifest) {
+      startAdventure();
+    }
+  }, [isUnlocked, currentState, localManifest]);
+
+  // Handle Gemini TTS
+  useEffect(() => {
+    const lastMsg = messages[messages.length - 1];
+    // Play audio only for new model messages and if state is Adventure
+    if (lastMsg && lastMsg.role === 'model' && !isLoading && currentState === StudentState.ADVENTURE) {
+      // Small timeout to ensure state is settled, though usually fine
+      setTimeout(() => speakText(lastMsg.text), 10);
+    }
+  }, [messages, isLoading, currentState]);
+
+  const toggleMic = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+    } else {
+      // Ensure audio context is ready on user interaction (mic click)
+      initializeAudio();
+      stopAudio(); // Stop any currently playing audio so they can speak
+      
+      if (recognitionRef.current) {
+        setInputValue(''); // Reset input for clean dictation
+        recognitionRef.current.start();
+        setIsListening(true);
+      } else {
+        alert("Speech recognition not supported in this browser.");
+      }
+    }
+  };
+
+  const handleFinishSetup = () => {
+    // Initialize Audio Context on user gesture to ensure autoplay works later
+    initializeAudio();
+
+    setConfig({
+      characterType: selectedAvatar.label,
+      environment: selectedEnv.label,
+      visualStyle: selectedStyle.label
+    });
+    
+    // Start Pre-loading the image NOW. 
+    // This is the "Establishing Shot" (first image), so we might allow text (noText=false).
+    const manifestToUse = localManifest || MOCK_LESSON_MANIFEST;
+    generateAdventureImage(
+      `Establishing shot of ${selectedEnv.label} with a ${selectedAvatar.label} looking at ${manifestToUse.topic}`, 
+      selectedStyle.label,
+      false // Allow text for the intro poster-style image
+    ).then(img => {
+      if(img) setPreloadedImage(img);
+    });
+
+    setCurrentState(StudentState.WAITING);
+  };
+
+  const handleDevUnlock = () => {
+    setIsDevMenuOpen(false);
+    initializeAudio(); // Ensure audio is ready if dev unlock is used
+    startAdventure(localManifest || MOCK_LESSON_MANIFEST);
+  };
+
+  const startAdventure = async (overrideManifest?: LessonManifest) => {
+    const manifestToUse = overrideManifest || localManifest;
+    if (!manifestToUse) return;
+
+    setCurrentState(StudentState.ADVENTURE);
+
+    // Initial message is generated by the AI on the backend usually in a real app, 
+    // but here we hardcode the hook. We send this to the AI so it knows where it started in history.
+    const initialNarrative = `Welcome, ${selectedAvatar.label}! You find yourself in the ${selectedEnv.label}. ${manifestToUse.narrativeHook} What do you do?`;
+    
+    // Add initial message
+    setMessages([
+      { role: 'model', text: initialNarrative, timestamp: Date.now() }
+    ]);
+    
+    // Use preloaded image if available, otherwise fetch
+    if (preloadedImage) {
+      setCurrentImage(preloadedImage);
+      // Clear preload
+      setPreloadedImage(null);
+    } else {
+      setIsImageLoading(true);
+      const img = await generateAdventureImage(
+        `Establishing shot of ${selectedEnv.label} with a ${selectedAvatar.label} looking at ${manifestToUse.topic}`, 
+        selectedStyle.label,
+        false // Allow text for first image
+      );
+      if (img) setCurrentImage(img);
+      setIsImageLoading(false);
+    }
+  };
+
+  // Modified to accept manual text for auto-send functionality
+  const handleSendMessage = async (manualText?: string) => {
+    const textToSend = typeof manualText === 'string' ? manualText : inputValue;
+    
+    if (!textToSend.trim() || !localManifest) return;
+
+    // STOP AUDIO immediately on interaction
+    stopAudio();
+    // Ensure audio context is valid on send
+    initializeAudio();
+
+    const userMsg = { role: 'user', text: textToSend, timestamp: Date.now() } as ChatMessage;
+    setMessages(prev => [...prev, userMsg]);
+    setInputValue(''); // Clear input box
+    setIsLoading(true);
+
+    // Construct history from current messages + the new user message we just added (optimistically)
+    const currentHistory = messages.map(m => ({
+      role: m.role,
+      parts: [{ text: m.text }]
+    }));
+    
+    // Add the user's latest message to history passed to API
+    currentHistory.push({ role: 'user', parts: [{ text: textToSend }]});
+
+    const rawResponse = await chatWithSocraticAI(
+      currentHistory, // Send full history including latest
+      textToSend, 
+      config, 
+      localManifest
+    );
+
+    let responseText = rawResponse;
+    const missionComplete = rawResponse.includes('MISSION_COMPLETE');
+    
+    // Improved Regex: Case insensitive, handles various spacings, and multi-line match
+    const visualCueRegex = /\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi;
+    
+    // Extract prompt if exists for image generation
+    const match = visualCueRegex.exec(rawResponse);
+    if (match) {
+        // Strip the tag parts to get just the description
+        const fullTag = match[0];
+        // Remove the opening tag part and the closing bracket
+        const visualPrompt = fullTag.replace(/^\[VISUAL[_\s]?CUE\s*:\s*/i, '').replace(/\]$/, '');
+        
+        if (visualPrompt) {
+           // INJECT CONTEXT: We combine the lesson topic and environment with the specific cue.
+           const contextPrompt = `World: ${config.environment}. Lesson Topic: ${localManifest.topic}. Specific Scene: ${visualPrompt}`;
+           
+           // REMOVED setIsImageLoading(true) here to prevent overlay on mid-game images
+           generateAdventureImage(
+             contextPrompt,
+             selectedStyle.label,
+             true // NO TEXT for gameplay images
+           ).then(newImg => {
+             if (newImg) setCurrentImage(newImg);
+             // REMOVED setIsImageLoading(false)
+           });
+        }
+    }
+    
+    // Clean text for display and TTS - Remove the tag entirely
+    responseText = rawResponse.replace(visualCueRegex, '').trim();
+
+    if (missionComplete) {
+      responseText = responseText.replace('MISSION_COMPLETE', '').trim();
+      handleMissionComplete();
+    }
+
+    const modelMsg = { role: 'model', text: responseText, timestamp: Date.now() } as ChatMessage;
+    setMessages(prev => [...prev, modelMsg]);
+    setIsLoading(false);
+  };
+
+  const handleMissionComplete = async () => {
+    // Generate Badge
+    const badgeName = `Master of ${localManifest?.topic.split(' ').slice(-1)[0] || 'Learning'}`;
+    // Prompt specifically for a badge-like image
+    const badgeImg = await generateAdventureImage(
+      `Vector game icon badge of ${localManifest?.topic}, circular, gold border, isolated on black background, high quality vector art`,
+      "Vector Art"
+    );
+
+    const earnedBadge: Badge = {
+      id: `b-${Date.now()}`,
+      name: badgeName,
+      description: `Completed the ${localManifest?.topic} quest.`,
+      imageUrl: badgeImg || 'https://picsum.photos/200',
+      earned: true
+    };
+
+    setBadges(prev => [...prev, earnedBadge]);
+    setNewBadge(earnedBadge);
+  };
+
+  // Helper to render bold text
+  const renderMessageText = (text: string) => {
+    // Handles **bold** and *bold*
+    const parts = text.split(/(\*\*.*?\*\*|\*[^*]+?\*)/g);
+    return parts.map((part, index) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return <strong key={index} className="font-bold text-purple-300">{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+        return <strong key={index} className="font-bold text-purple-300">{part.slice(1, -1)}</strong>;
+      }
+      return part;
+    });
+  };
+
+  const TeacherMenu = () => (
+    <div className="absolute top-8 right-8 z-50">
+      <div className="relative">
+        <button 
+          onClick={() => setIsDevMenuOpen(!isDevMenuOpen)}
+          className="flex items-center gap-2 px-4 py-2 bg-slate-800/90 hover:bg-slate-700 text-purple-400 rounded-lg border border-purple-500/30 transition-colors backdrop-blur-sm"
+        >
+          <ShieldCheck className="w-4 h-4" />
+          <span className="text-sm font-medium">Teacher Menu</span>
+          <ChevronDown className={`w-4 h-4 transition-transform ${isDevMenuOpen ? 'rotate-180' : ''}`} />
+        </button>
+        
+        {isDevMenuOpen && (
+          <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl overflow-hidden animate-in fade-in zoom-in duration-200 origin-top-right">
+            <div className="p-3 bg-purple-50 border-b border-purple-100">
+              <p className="text-xs font-semibold text-purple-800 uppercase tracking-wider">Prototype Controls</p>
+            </div>
+            <div className="p-1">
+              <button 
+                onClick={handleDevUnlock}
+                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-purple-50 hover:text-purple-700 rounded-md flex items-center gap-2"
+              >
+                <Play className="w-4 h-4" />
+                Force Unlock Adventure
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  // --- VIEW: BADGE CASE ---
+  if (currentState === StudentState.BADGE_CASE) {
+    return (
+      <div className="min-h-screen bg-slate-900 text-white p-8 overflow-y-auto">
+        <button 
+            onClick={() => setCurrentState(StudentState.ADVENTURE)} // Or back to landing
+            className="mb-8 flex items-center text-slate-400 hover:text-white transition-colors group"
+        >
+            <ArrowLeft className="w-5 h-5 mr-2 group-hover:-translate-x-1 transition-transform" />
+            <span className="font-medium">Back to Adventure</span>
+        </button>
+        
+        <h1 className="text-4xl font-bold mb-2 text-center bg-gradient-to-r from-yellow-400 to-amber-600 bg-clip-text text-transparent">Hall of Mastery</h1>
+        <p className="text-center text-slate-400 mb-12">Your collection of academic achievements</p>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 max-w-6xl mx-auto">
+          {badges.map(badge => (
+            <div key={badge.id} className={`relative group p-6 rounded-xl border transition-all duration-300 ${
+              badge.earned 
+                ? 'bg-slate-800 border-yellow-500/30 hover:border-yellow-500 hover:shadow-lg hover:shadow-yellow-500/20' 
+                : 'bg-slate-800/50 border-slate-700 opacity-60 grayscale'
+            }`}>
+               <div className="aspect-square mb-4 rounded-full overflow-hidden bg-black/20 p-2">
+                 <img src={badge.imageUrl} alt={badge.name} className="w-full h-full object-cover rounded-full" />
+               </div>
+               <h3 className="font-bold text-lg text-center mb-1">{badge.name}</h3>
+               <p className="text-xs text-center text-slate-400">{badge.description}</p>
+               {badge.earned && (
+                 <div className="absolute top-3 right-3 text-yellow-500">
+                   <Award className="w-5 h-5" />
+                 </div>
+               )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // --- VIEW: SETUP ---
+  if (currentState === StudentState.SETUP) {
+    return (
+      <div className="min-h-screen bg-slate-900 text-white p-8 flex flex-col items-center justify-center relative">
+        <TeacherMenu />
+        <button 
+            onClick={onBack}
+            className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
+        >
+            <ArrowLeft className="w-5 h-5 mr-2 group-hover:-translate-x-1 transition-transform" />
+            <span className="font-medium">Exit</span>
+        </button>
+
+        <div className="max-w-4xl w-full space-y-8">
+          <div className="text-center">
+            <h1 className="text-4xl font-bold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
+              Design Your Hero
+            </h1>
+            <p className="text-slate-400 mt-2">Prepare for your learning adventure</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+            {/* Avatar Selection */}
+            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700">
+              <div className="flex items-center gap-2 mb-4 text-purple-400">
+                <User className="w-5 h-5" />
+                <h3 className="font-semibold">Choose Archetype</h3>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {AVATAR_OPTIONS.map(opt => (
+                  <div key={opt.id} className="relative group/item">
+                    <button
+                      onClick={() => !opt.locked && setSelectedAvatar(opt)}
+                      disabled={opt.locked}
+                      className={`w-full p-4 rounded-xl flex flex-col items-center gap-2 transition-all ${
+                        opt.locked 
+                          ? 'bg-slate-800 opacity-50 cursor-not-allowed grayscale' 
+                          : selectedAvatar.id === opt.id 
+                            ? 'bg-purple-600 text-white' 
+                            : 'bg-slate-700 hover:bg-slate-600'
+                      }`}
+                    >
+                      <span className="text-2xl">{opt.icon}</span>
+                      <span className="text-xs font-medium">{opt.label}</span>
+                      {opt.locked && <Lock className="w-3 h-3 absolute top-2 right-2 text-slate-500" />}
+                    </button>
+                    {opt.locked && (
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-32 bg-black text-xs text-white p-2 rounded text-center opacity-0 group-hover/item:opacity-100 pointer-events-none transition-opacity z-10">
+                        Complete a quest to unlock this hero.
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Environment Selection */}
+            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700">
+              <div className="flex items-center gap-2 mb-4 text-cyan-400">
+                <MapPin className="w-5 h-5" />
+                <h3 className="font-semibold">Select World</h3>
+              </div>
+              <div className="space-y-3">
+                {ENVIRONMENT_OPTIONS.map(opt => (
+                  <div key={opt.id} className="relative group/item">
+                    <button
+                      onClick={() => !opt.locked && setSelectedEnv(opt)}
+                      disabled={opt.locked}
+                      className={`w-full p-2 rounded-lg flex items-center gap-3 transition-all ${
+                         opt.locked 
+                         ? 'bg-slate-800 opacity-50 cursor-not-allowed grayscale'
+                         : selectedEnv.id === opt.id 
+                           ? 'bg-cyan-900/50 border border-cyan-500' 
+                           : 'bg-slate-700 hover:bg-slate-600 border border-transparent'
+                      }`}
+                    >
+                      <img src={opt.image} alt={opt.label} className="w-10 h-10 rounded object-cover" />
+                      <span className="text-sm font-medium">{opt.label}</span>
+                      {opt.locked && <Lock className="w-3 h-3 ml-auto text-slate-500" />}
+                    </button>
+                     {opt.locked && (
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-32 bg-black text-xs text-white p-2 rounded text-center opacity-0 group-hover/item:opacity-100 pointer-events-none transition-opacity z-10">
+                        Complete a quest to unlock this world.
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+             {/* Style Selection */}
+             <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700">
+              <div className="flex items-center gap-2 mb-4 text-pink-400">
+                <Palette className="w-5 h-5" />
+                <h3 className="font-semibold">Visual Style</h3>
+              </div>
+              <div className="grid grid-cols-1 gap-2">
+                {STYLE_OPTIONS.map(opt => (
+                  <div key={opt.id} className="relative group/item">
+                    <button
+                      onClick={() => !opt.locked && setSelectedStyle(opt)}
+                      disabled={opt.locked}
+                      className={`w-full px-4 py-3 rounded-lg text-left text-sm transition-all flex justify-between items-center ${
+                         opt.locked 
+                         ? 'bg-slate-800 opacity-50 cursor-not-allowed'
+                         : selectedStyle.id === opt.id 
+                           ? 'bg-pink-600 text-white' 
+                           : 'bg-slate-700 hover:bg-slate-600'
+                      }`}
+                    >
+                      {opt.label}
+                      {opt.locked && <Lock className="w-3 h-3 text-slate-500" />}
+                    </button>
+                    {opt.locked && (
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-32 bg-black text-xs text-white p-2 rounded text-center opacity-0 group-hover/item:opacity-100 pointer-events-none transition-opacity z-10">
+                        Complete a quest to unlock this style.
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-center pt-8">
+            <button
+              onClick={handleFinishSetup}
+              className="px-8 py-4 bg-white text-slate-900 rounded-full font-bold text-lg hover:scale-105 transition-transform shadow-lg shadow-purple-500/20"
+            >
+              Enter the Portal
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- VIEW: WAITING ---
+  if (currentState === StudentState.WAITING) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 relative">
+         <TeacherMenu />
+         <button 
+            onClick={onBack}
+            className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
+        >
+            <ArrowLeft className="w-5 h-5 mr-2 group-hover:-translate-x-1 transition-transform" />
+            <span className="font-medium">Exit</span>
+        </button>
+
+        <div className="text-center space-y-6 max-w-md">
+          <div className="relative w-24 h-24 mx-auto">
+            <div className="absolute inset-0 bg-purple-500 rounded-full animate-ping opacity-20"></div>
+            <div className="relative bg-slate-800 p-4 rounded-full border-2 border-purple-500 flex items-center justify-center h-full w-full">
+              <Lock className="w-8 h-8 text-purple-400" />
+            </div>
+          </div>
+          <h2 className="text-2xl font-bold text-white">Waiting for Mission Authorization</h2>
+          <p className="text-slate-400">The Teacher must unlock the lesson dimension. Stand by, {config.characterType}.</p>
+          
+          {preloadedImage && (
+             <p className="text-xs text-green-400 mt-4 animate-pulse flex items-center justify-center gap-1">
+               <Sparkles className="w-3 h-3" /> Environment Rendered & Ready
+             </p>
+          )}
+
+          {!isUnlocked && (
+             <p className="text-xs text-slate-600 mt-8">
+               (Teacher needs to click "Unlock" in Teacher Portal, or use the menu above)
+             </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // --- VIEW: ADVENTURE (MAIN) ---
+  return (
+    <div className="h-screen bg-slate-950 text-white flex overflow-hidden relative">
+      {/* Teacher Menu Removed Here */}
+      
+      {/* Badge Earned Overlay */}
+      {newBadge && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-500">
+           <div className="bg-slate-900 p-8 rounded-3xl border-2 border-yellow-500 shadow-[0_0_50px_rgba(234,179,8,0.5)] max-w-md text-center transform scale-100 animate-in zoom-in-50 duration-500">
+              <div className="mb-6 relative">
+                 <div className="absolute inset-0 bg-yellow-500 blur-3xl opacity-20 rounded-full"></div>
+                 <img src={newBadge.imageUrl} alt="Badge" className="w-48 h-48 mx-auto rounded-full border-4 border-yellow-500 relative z-10" />
+              </div>
+              <h2 className="text-3xl font-bold text-yellow-400 mb-2 uppercase tracking-wide">Mission Complete!</h2>
+              <p className="text-white text-xl font-semibold mb-2">{newBadge.name}</p>
+              <p className="text-slate-400 mb-8">{newBadge.description}</p>
+              <div className="flex gap-4 justify-center">
+                 <button 
+                  onClick={() => { setNewBadge(null); setCurrentState(StudentState.BADGE_CASE); }}
+                  className="px-6 py-3 bg-yellow-600 text-black font-bold rounded-xl hover:bg-yellow-500 transition-colors"
+                 >
+                   Open Badge Case
+                 </button>
+                 <button 
+                  onClick={() => setNewBadge(null)}
+                  className="px-6 py-3 bg-slate-800 text-white font-medium rounded-xl hover:bg-slate-700 transition-colors"
+                 >
+                   Close
+                 </button>
+              </div>
+           </div>
+        </div>
+      )}
+
+      {/* Visual Context Column (Left) */}
+      <div className="w-1/2 relative bg-black hidden md:block">
+        <img 
+          src={currentImage} 
+          alt="Adventure Scene" 
+          className="w-full h-full object-cover opacity-80 transition-opacity duration-1000"
+        />
+        
+        {/* Loading Overlay */}
+        {isImageLoading && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/60 backdrop-blur-sm z-10 animate-in fade-in duration-200">
+                <div className="flex flex-col items-center gap-3 bg-slate-900/80 p-6 rounded-2xl border border-purple-500/30">
+                    <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
+                    <span className="text-purple-200 text-sm font-medium animate-pulse">Generating Scene...</span>
+                </div>
+            </div>
+        )}
+
+        {/* Nav Overlay */}
+        <div className="absolute top-0 left-0 p-6 z-20">
+             <button 
+                onClick={onBack}
+                className="flex items-center text-white/70 hover:text-white transition-colors bg-black/30 backdrop-blur-sm px-3 py-1.5 rounded-lg"
+            >
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                <span className="text-xs font-medium">Exit Adventure</span>
+            </button>
+        </div>
+
+        <div className="absolute top-0 left-0 w-full h-32 bg-gradient-to-b from-slate-950 to-transparent p-6 pt-16 pointer-events-none">
+          <div className="flex justify-between items-start">
+            <div>
+               <h2 className="text-xl font-bold text-white drop-shadow-md">{localManifest?.topic || 'Adventure'}</h2>
+               <div className="flex gap-2 mt-2">
+                 <span className="px-2 py-1 bg-black/50 backdrop-blur rounded text-xs border border-white/20">
+                   {config.characterType}
+                 </span>
+                 <span className="px-2 py-1 bg-black/50 backdrop-blur rounded text-xs border border-white/20">
+                   {config.environment}
+                 </span>
+               </div>
+            </div>
+            {/* Badges Widget */}
+            <div className="flex gap-1 pointer-events-auto cursor-pointer" onClick={() => setCurrentState(StudentState.BADGE_CASE)}>
+              {badges.filter(b => b.earned).map(b => (
+                <div key={b.id} className="w-8 h-8 rounded-full bg-yellow-500/20 border border-yellow-500 p-1 tooltip" title={b.name}>
+                  <img src={b.imageUrl} className="w-full h-full rounded-full" alt="badge"/>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        
+        {/* Loading Indicator for visuals (Static) */}
+        {!isImageLoading && (
+            <div className="absolute bottom-6 left-6">
+                <div className="flex items-center gap-2 text-xs text-white/50 bg-black/40 px-3 py-1 rounded-full backdrop-blur-sm">
+                    <Sparkles className="w-3 h-3" /> Visual Link: Active
+                </div>
+            </div>
+        )}
+      </div>
+
+      {/* Narrative & Chat Column (Right) */}
+      <div className="flex-1 flex flex-col bg-slate-900 border-l border-slate-800">
+        {/* Mobile Header with Back Button */}
+        <div className="md:hidden p-4 border-b border-slate-800 flex justify-between items-center">
+            <span className="font-bold text-purple-400">EduQuest</span>
+            <button onClick={onBack} className="p-2 text-slate-400"><ArrowLeft className="w-5 h-5"/></button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-hide">
+          {messages.map((msg, idx) => (
+            <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[85%] rounded-2xl p-4 ${
+                msg.role === 'user' 
+                  ? 'bg-purple-600 text-white rounded-br-none' 
+                  : 'bg-slate-800 text-slate-200 border border-slate-700 rounded-bl-none'
+              }`}>
+                {msg.role === 'model' && (
+                  <div className="flex items-center gap-2 mb-2 text-purple-400 text-xs uppercase font-bold tracking-wider">
+                    <Sparkles className="w-3 h-3" /> AI Guide
+                  </div>
+                )}
+                {/* Apply Bold Text Parsing here */}
+                <div className="leading-relaxed whitespace-pre-wrap">{renderMessageText(msg.text)}</div>
+              </div>
+            </div>
+          ))}
+          {isLoading && (
+            <div className="flex justify-start">
+               <div className="bg-slate-800 rounded-2xl p-4 rounded-bl-none border border-slate-700 flex gap-2">
+                 <span className="w-2 h-2 bg-slate-500 rounded-full animate-bounce"></span>
+                 <span className="w-2 h-2 bg-slate-500 rounded-full animate-bounce delay-100"></span>
+                 <span className="w-2 h-2 bg-slate-500 rounded-full animate-bounce delay-200"></span>
+               </div>
+            </div>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+
+        {/* Input Area */}
+        <div className="p-4 bg-slate-950 border-t border-slate-800">
+          <div className="relative">
+            <input 
+              ref={inputRef}
+              type="text"
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+              placeholder={isListening ? "Listening..." : "What do you do next?"}
+              className={`w-full bg-slate-900 text-white rounded-xl border pl-4 pr-12 py-4 focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none shadow-inner ${isListening ? 'border-red-500 animate-pulse' : 'border-slate-700'}`}
+              disabled={isLoading}
+            />
+            <div className="absolute right-2 top-2 bottom-2 flex items-center gap-1">
+               {/* Mic Button */}
+               <button 
+                  onClick={toggleMic}
+                  className={`p-2 rounded-lg transition-colors ${isListening ? 'bg-red-500/20 text-red-500' : 'text-slate-400 hover:text-white'}`}
+                  title="Speak"
+               >
+                  <Mic className="w-5 h-5" />
+               </button>
+               <button 
+                onClick={() => handleSendMessage()}
+                disabled={!inputValue || isLoading}
+                className="p-2 bg-purple-600 text-white rounded-lg hover:bg-purple-500 transition-colors disabled:opacity-50 disabled:bg-slate-700"
+               >
+                 <Send className="w-5 h-5" />
+               </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default StudentPortal;

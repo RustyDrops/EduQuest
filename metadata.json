@@ -1,0 +1,7 @@
+{
+  "name": "EduQuest",
+  "description": "A dual-portal AI teaching assistant ecosystem. Features a Teacher Portal for lesson orchestration and analytics, and a Student Portal for immersive, gamified, Socratic learning adventures powered by Gemini 3.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
