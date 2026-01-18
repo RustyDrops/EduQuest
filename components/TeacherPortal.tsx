@@ -1,13 +1,15 @@
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, 
   LineChart, Line 
 } from 'recharts';
-import { Users, FileText, Settings, Upload, Lock, Unlock, Play, Loader2, Sparkles, ArrowLeft, Check, Save } from 'lucide-react';
+import { Users, FileText, Settings, Upload, Lock, Unlock, Play, Loader2, Sparkles, ArrowLeft, Check, Save, File, X } from 'lucide-react';
 import { MOCK_STUDENTS, MOCK_LESSON_MANIFEST } from '../constants';
 import { LessonManifest } from '../types';
 import { generateLessonManifest } from '../services/geminiService';
+// @ts-ignore
+import mammoth from 'mammoth';
 
 interface TeacherPortalProps {
   onUnlockSession: (manifest: LessonManifest) => void;
@@ -22,19 +24,107 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   // Pre-load with mock manifest for prototype
   const [generatedManifest, setGeneratedManifest] = useState<LessonManifest | null>(MOCK_LESSON_MANIFEST);
   
+  // File Upload State
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedFile, setSelectedFile] = useState<{ name: string; type: string; data: string; mimeType: string } | null>(null);
+
   // Settings State
   const [approvedSitesInput, setApprovedSitesInput] = useState(`nationalgeographic.com\nnasa.gov\npbslearningmedia.org\nsmithsonianmag.com`);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    // Reset current file
+    setSelectedFile(null);
+
+    const reader = new FileReader();
+
+    if (file.type === "application/pdf") {
+      reader.onload = (e) => {
+        const result = e.target?.result as string;
+        // Strip data url prefix for API
+        const base64Data = result.split(',')[1];
+        setSelectedFile({
+          name: file.name,
+          type: "pdf",
+          data: base64Data,
+          mimeType: "application/pdf"
+        });
+      };
+      reader.readAsDataURL(file);
+    } else if (file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+       // DOCX
+       reader.onload = async (e) => {
+         const arrayBuffer = e.target?.result as ArrayBuffer;
+         try {
+           const result = await mammoth.extractRawText({ arrayBuffer });
+           setSelectedFile({
+             name: file.name,
+             type: "text",
+             data: result.value, // It's text content, but we will pass it as prompt augmentation
+             mimeType: "text/plain"
+           });
+           setTopicInput(prev => prev ? prev : `Lesson based on ${file.name}`);
+         } catch (err) {
+           console.error("Error reading docx", err);
+           alert("Failed to read DOCX file.");
+         }
+       };
+       reader.readAsArrayBuffer(file);
+    } else if (file.name.endsWith('.pages')) {
+        // PAGES - Attempt to just store it, but we can't easily read it.
+        // We'll warn the user but let it "attach" visually, though processing will likely be just based on filename unless we can extract text.
+        // For this task, since we can't extract text easily, we will treat it as "Attached" but might not be able to send content effectively.
+        // However, I will read it as ArrayBuffer just in case we add a parser later, but for now, I'll set it as unsupported text or just filename.
+        alert("Note: .pages files cannot be fully read in the browser yet. The AI will generate based on the filename and your topic.");
+        setSelectedFile({
+            name: file.name,
+            type: "pages",
+            data: "",
+            mimeType: "application/octet-stream"
+        });
+         setTopicInput(prev => prev ? prev : `Lesson based on ${file.name}`);
+    } else {
+      // Assume Text
+      reader.onload = (e) => {
+        const text = e.target?.result as string;
+        setSelectedFile({
+          name: file.name,
+          type: "text",
+          data: text,
+          mimeType: "text/plain"
+        });
+        setTopicInput(prev => prev ? prev : `Lesson based on ${file.name}`);
+      };
+      reader.readAsText(file);
+    }
+  };
+
   const handleGenerate = async () => {
-    if (!topicInput) return;
+    if (!topicInput && !selectedFile) return;
     setIsGenerating(true);
     setGeneratedManifest(null); // Clear to show loading state
     
     try {
+      // Prepare arguments
+      let finalTopic = topicInput;
+      let fileDataArg = null;
+
+      if (selectedFile) {
+          if (selectedFile.mimeType === "application/pdf") {
+              fileDataArg = { mimeType: selectedFile.mimeType, data: selectedFile.data };
+          } else if (selectedFile.mimeType === "text/plain") {
+              // Append text content to prompt
+              finalTopic += `\n\n[Attached File Content]:\n${selectedFile.data}`;
+          }
+          // .pages or others just rely on the filename/topic input already set
+      }
+
       // Attempt real generation
-      const manifest = await generateLessonManifest(topicInput);
+      const manifest = await generateLessonManifest(finalTopic, fileDataArg);
       
       if (manifest) {
         // Apply local settings overrides if needed (optional)
@@ -238,7 +328,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                   />
                   <button 
                     onClick={handleGenerate}
-                    disabled={isGenerating || !topicInput}
+                    disabled={isGenerating || (!topicInput && !selectedFile)}
                     className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                   >
                     {isGenerating ? (
@@ -256,10 +346,44 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                 </div>
               </div>
 
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileSelect}
+                className="hidden"
+                accept=".pdf,.txt,.doc,.docx,.pages"
+              />
+
               {/* Upload Dropzone Simulation */}
-              <div className="border-2 border-dashed border-gray-200 rounded-lg p-8 flex flex-col items-center justify-center text-gray-400 hover:border-indigo-300 hover:bg-indigo-50 transition-colors cursor-pointer">
-                <Upload className="w-8 h-8 mb-2" />
-                <p className="text-sm">Or drop a PDF lesson plan here</p>
+              <div
+                className={`border-2 border-dashed rounded-lg p-8 flex flex-col items-center justify-center transition-colors cursor-pointer relative ${
+                    selectedFile ? 'border-green-300 bg-green-50' : 'border-gray-200 text-gray-400 hover:border-indigo-300 hover:bg-indigo-50'
+                }`}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {selectedFile ? (
+                    <>
+                        <File className="w-8 h-8 mb-2 text-green-600" />
+                        <p className="text-sm font-medium text-green-800">{selectedFile.name}</p>
+                        <p className="text-xs text-green-600 mt-1">Ready to analyze</p>
+                        <button
+                            className="absolute top-2 right-2 p-1 bg-white rounded-full text-gray-400 hover:text-red-500"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedFile(null);
+                                if (fileInputRef.current) fileInputRef.current.value = "";
+                            }}
+                        >
+                            <X className="w-4 h-4" />
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <Upload className="w-8 h-8 mb-2" />
+                        <p className="text-sm">Drop a file here or click to upload</p>
+                        <p className="text-xs mt-1 text-gray-400">PDF, Word, Text, or Pages</p>
+                    </>
+                )}
               </div>
 
               {/* Loading State Animation */}

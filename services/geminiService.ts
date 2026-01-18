@@ -61,12 +61,25 @@ export const stopAudio = () => {
   }
 };
 
-export const generateLessonManifest = async (topic: string): Promise<LessonManifest | null> => {
+export const generateLessonManifest = async (topic: string, fileData?: { mimeType: string; data: string } | null): Promise<LessonManifest | null> => {
   const ai = createClient();
   try {
+    const promptText = `Create a lesson plan and adventure manifest for the topic: ${topic}. Target audience: 8th grade.`;
+
+    const parts: any[] = [{ text: promptText }];
+
+    if (fileData) {
+        parts.push({
+            inlineData: {
+                mimeType: fileData.mimeType,
+                data: fileData.data
+            }
+        });
+    }
+
     const response = await ai.models.generateContent({
       model: "gemini-3-pro-preview",
-      contents: `Create a lesson plan and adventure manifest for the topic: ${topic}. Target audience: 8th grade.`,
+      contents: { parts },
       config: {
         systemInstruction: SYSTEM_INSTRUCTION_TEACHER,
         responseMimeType: "application/json",
