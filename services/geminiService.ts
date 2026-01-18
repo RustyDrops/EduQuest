@@ -1,7 +1,7 @@
 
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { LessonManifest, AdventureConfig } from "../types";
-import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE } from "../constants";
+import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE, VISUAL_CUE_REGEX } from "../constants";
 
 // Helper to safely get the API key
 const getApiKey = (): string => {
@@ -207,7 +207,7 @@ export const speakText = async (text: string) => {
   if (!text || text.trim().length === 0) return;
   
   // Extra cleaning to ensure we don't speak tags if regex failed earlier
-  let cleanText = text.replace(/\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi, '').trim();
+  let cleanText = text.replace(VISUAL_CUE_REGEX, '').trim();
   cleanText = cleanText.replace(/\*\*/g, '').replace(/\*/g, '');
   
   if (cleanText.length === 0) return;

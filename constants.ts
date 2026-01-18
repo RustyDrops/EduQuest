@@ -1,6 +1,8 @@
 
 import { Student, Badge, LessonManifest, OptionItem } from './types';
 
+export const VISUAL_CUE_REGEX = /\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi;
+
 export const MOCK_STUDENTS: Student[] = [
   { id: '1', name: 'Alex Rivera', avatar: 'https://picsum.photos/seed/alex/100/100', learningScore: 88, weeklyGrowth: 12, dailyGrowth: 2, status: 'active' },
   { id: '2', name: 'Sam Jenkins', avatar: 'https://picsum.photos/seed/sam/100/100', learningScore: 72, weeklyGrowth: -5, dailyGrowth: -1, status: 'active' },

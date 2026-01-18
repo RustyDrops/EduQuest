@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
-import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST } from '../constants';
+import { Send, MapPin, User, Palette, Lock, Sparkles, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, Loader2 } from 'lucide-react';
+import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, VISUAL_CUE_REGEX } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
 import { chatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
 
@@ -244,12 +244,13 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     let responseText = rawResponse;
     const missionComplete = rawResponse.includes('MISSION_COMPLETE');
     
-    // Improved Regex: Case insensitive, handles various spacings, and multi-line match
-    const visualCueRegex = /\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi;
-    
     // Extract prompt if exists for image generation
-    const match = visualCueRegex.exec(rawResponse);
-    if (match) {
+    // We clone the regex to ensure lastIndex is reset if we were using it in a loop, though exec() here is one-off usually.
+    // However, exec() on a global regex maintains state, so best to reset or use match().
+    // Since we just need the first match:
+    const match = rawResponse.match(VISUAL_CUE_REGEX);
+
+    if (match && match[0]) {
         // Strip the tag parts to get just the description
         const fullTag = match[0];
         // Remove the opening tag part and the closing bracket
@@ -272,7 +273,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     }
     
     // Clean text for display and TTS - Remove the tag entirely
-    responseText = rawResponse.replace(visualCueRegex, '').trim();
+    responseText = rawResponse.replace(VISUAL_CUE_REGEX, '').trim();
 
     if (missionComplete) {
       responseText = responseText.replace('MISSION_COMPLETE', '').trim();
