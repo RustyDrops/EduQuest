@@ -2,7 +2,7 @@ from playwright.sync_api import sync_playwright
 
 def verify_student_portal(page):
     # Navigate to the app (assuming default vite port 5173, adjust if needed)
-    page.goto("http://localhost:3000")
+    page.goto("http://localhost:5173")
 
     # Wait for the page to load
     page.wait_for_load_state("networkidle")
