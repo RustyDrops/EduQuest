@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
+import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2, AlertCircle } from 'lucide-react';
 import Modal from './Modal';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
@@ -68,6 +68,16 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   
   // Pre-loaded image state
   const [preloadedImage, setPreloadedImage] = useState<string | null>(null);
+
+  // Toast state
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => setToastMessage(null), 3000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastMessage]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -193,7 +203,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       initializeAudio(); // Ensure audio is ready if dev unlock is used
       startAdventure(localManifest);
     } else {
-      alert("No lesson manifest is available to unlock.");
+      setToastMessage("No lesson manifest is available to unlock.");
     }
   };
 
@@ -397,6 +407,17 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     setNewBadge(earnedBadge);
   };
 
+  const Toast = () => (
+    toastMessage ? (
+      <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[100] animate-in fade-in slide-in-from-top-5 duration-300 pointer-events-none">
+        <div className="bg-red-500/90 text-white px-6 py-3 rounded-full shadow-lg border border-red-400/50 backdrop-blur-md flex items-center gap-2">
+          <AlertCircle className="w-5 h-5" />
+          <span className="text-sm font-medium">{toastMessage}</span>
+        </div>
+      </div>
+    ) : null
+  );
+
   const TeacherMenu = () => (
     <div className="absolute top-8 right-8 z-50">
       <div className="relative">
@@ -500,6 +521,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     return (
       <div className="min-h-screen bg-slate-900 text-white p-8 flex flex-col items-center justify-center relative">
         <TeacherMenu />
+        <Toast />
         <button 
             onClick={onBack}
             className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
@@ -637,6 +659,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     return (
       <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 relative">
          <TeacherMenu />
+         <Toast />
          <button 
             onClick={onBack}
             className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
