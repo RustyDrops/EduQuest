@@ -15,8 +15,13 @@ const getApiKey = (): string => {
 };
 
 // Initialize the client
+let clientInstance: GoogleGenAI | null = null;
+
 const createClient = () => {
-  return new GoogleGenAI({ apiKey: getApiKey() });
+  if (!clientInstance) {
+    clientInstance = new GoogleGenAI({ apiKey: getApiKey() });
+  }
+  return clientInstance;
 };
 
 // Audio Context Singleton for TTS
