@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
-import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST } from '../constants';
+import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
 import { streamChatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
 
@@ -41,6 +41,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   
   // Dev / Prototype State
   const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   // Default to MOCK only if nothing passed in props
   const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest || MOCK_LESSON_MANIFEST);
   
@@ -413,14 +414,41 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         </button>
         
         {isDevMenuOpen && (
-          <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-xl overflow-hidden animate-in fade-in zoom-in duration-200 origin-top-right">
+          <div className="absolute right-0 mt-2 w-64 bg-white rounded-lg shadow-xl overflow-hidden animate-in fade-in zoom-in duration-200 origin-top-right">
             <div className="p-3 bg-purple-50 border-b border-purple-100">
+              <p className="text-xs font-semibold text-purple-800 uppercase tracking-wider">Select Student</p>
+            </div>
+            <div className="max-h-48 overflow-y-auto">
+              {MOCK_STUDENTS.map(student => (
+                <label key={student.id} className="flex items-center gap-2 px-3 py-2 hover:bg-purple-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="studentSelect"
+                    value={student.id}
+                    checked={selectedStudentId === student.id}
+                    onChange={() => setSelectedStudentId(student.id)}
+                    className="text-purple-600 focus:ring-purple-500"
+                  />
+                  <div className="flex-1 text-sm text-gray-700">
+                    <span className="font-medium">{student.name}</span>
+                    <span className="ml-2 text-xs text-gray-500">({student.learningScore})</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="p-3 bg-purple-50 border-b border-purple-100 border-t">
               <p className="text-xs font-semibold text-purple-800 uppercase tracking-wider">Prototype Controls</p>
             </div>
             <div className="p-1">
               <button 
                 onClick={handleDevUnlock}
-                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-purple-50 hover:text-purple-700 rounded-md flex items-center gap-2"
+                disabled={!selectedStudentId}
+                className={`w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-2 ${
+                  !selectedStudentId
+                    ? 'text-gray-400 cursor-not-allowed'
+                    : 'text-gray-700 hover:bg-purple-50 hover:text-purple-700'
+                }`}
               >
                 <Play className="w-4 h-4" />
                 Force Unlock Adventure
