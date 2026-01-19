@@ -42,7 +42,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // Dev / Prototype State
   const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
   // Default to MOCK only if nothing passed in props
-  const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest || MOCK_LESSON_MANIFEST);
+  const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest);
   
   // Pre-loaded image state
   const [preloadedImage, setPreloadedImage] = useState<string | null>(null);
@@ -108,6 +108,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Priority: Props Manifest > Existing Local > Mock
     if (lessonManifest) {
       setLocalManifest(lessonManifest);
+      // Invalidate any preloaded image from a previous/mock manifest
+      setPreloadedImage(null);
     }
   }, [lessonManifest]);
 
@@ -180,6 +182,11 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const startAdventure = async (overrideManifest?: LessonManifest) => {
     const manifestToUse = overrideManifest || localManifest;
     if (!manifestToUse) return;
+
+    // Ensure state matches the manifest we are using (important for chat context)
+    if (manifestToUse !== localManifest) {
+      setLocalManifest(manifestToUse);
+    }
 
     setCurrentState(StudentState.ADVENTURE);
 
