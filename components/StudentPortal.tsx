@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
+import Modal from './Modal';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
 import { streamChatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
@@ -54,6 +55,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [isListening, setIsListening] = useState(false);
   const [currentImage, setCurrentImage] = useState<string>(selectedEnv.image || '');
   const [badges, setBadges] = useState<Badge[]>(INITIAL_BADGES);
+  const [showSRModal, setShowSRModal] = useState(false);
   
   // Badge/Reward State
   const [newBadge, setNewBadge] = useState<Badge | null>(null);
@@ -156,7 +158,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         recognitionRef.current.start();
         setIsListening(true);
       } else {
-        alert("Speech recognition not supported in this browser.");
+        setShowSRModal(true);
       }
     }
   };
@@ -692,6 +694,22 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // --- VIEW: ADVENTURE (MAIN) ---
   return (
     <div className="h-screen bg-slate-950 text-white flex overflow-hidden relative">
+      {showSRModal && (
+        <Modal title="Speech Recognition Unavailable" onClose={() => setShowSRModal(false)}>
+          <div className="text-slate-400 text-sm space-y-4">
+            <p>
+              It seems your browser does not support the Web Speech API, which is needed for voice input.
+            </p>
+            <p>
+              For the best experience, we recommend using the latest version of{' '}
+              <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:underline">
+                Google Chrome
+              </a>
+              . You can still type your responses.
+            </p>
+          </div>
+        </Modal>
+      )}
       {/* Teacher Menu Removed Here */}
       
       {/* Badge Earned Overlay */}
