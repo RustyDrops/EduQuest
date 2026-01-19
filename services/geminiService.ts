@@ -2,6 +2,7 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { LessonManifest, AdventureConfig } from "../types";
 import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE } from "../constants";
+import AudioWorker from './audioWorker?worker'; // Vite Worker Import
 
 // Helper to safely get the API key
 const getApiKey = (): string => {
@@ -23,6 +24,9 @@ let audioCtx: AudioContext | null = null;
 let audioQueueStartTime = 0;
 const activeSources = new Set<AudioBufferSourceNode>();
 let currentPlaybackId = 0; // Token to cancel stale streams
+
+// Initialize Audio Worker
+const audioWorker = new AudioWorker();
 
 const getAudioContext = () => {
   if (!audioCtx) {
@@ -326,47 +330,55 @@ export const speakText = async (text: string) => {
   }
 };
 
-const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
-  try {
-    // Decode Base64
-    const binaryString = atob(base64);
-    const len = binaryString.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      bytes[i] = binaryString.charCodeAt(i);
-    }
+const schedulePcmChunk = (base64: string, ctx: AudioContext) => {
+  return new Promise<void>((resolve, reject) => {
+    const id = Math.random().toString(36).substring(7);
     
-    // Convert Raw PCM (Int16) to AudioBuffer (Float32)
-    const dataInt16 = new Int16Array(bytes.buffer);
-    const sampleRate = 24000; // Gemini 2.5 TTS native rate
-    const buffer = ctx.createBuffer(1, dataInt16.length, sampleRate);
-    const channelData = buffer.getChannelData(0);
-    
-    for (let i = 0; i < dataInt16.length; i++) {
-      // Normalize Int16 to Float32 [-1.0, 1.0]
-      channelData[i] = dataInt16[i] / 32768.0;
-    }
+    const handler = (e: MessageEvent) => {
+      if (e.data.id !== id) return;
 
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    
-    // Track active sources for cancellation
-    source.onended = () => {
-        activeSources.delete(source);
+      audioWorker.removeEventListener('message', handler);
+
+      if (e.data.error) {
+        console.error("Audio Worker Error:", e.data.error);
+        reject(e.data.error);
+        return;
+      }
+
+      try {
+        const float32Data = e.data.pcmData as Float32Array;
+        const sampleRate = 24000; // Gemini 2.5 TTS native rate
+
+        const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
+        buffer.copyToChannel(float32Data, 0);
+
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(ctx.destination);
+
+        // Track active sources for cancellation
+        source.onended = () => {
+            activeSources.delete(source);
+        };
+        activeSources.add(source);
+
+        // Check again to ensure continuity
+        if (audioQueueStartTime < ctx.currentTime) {
+           audioQueueStartTime = ctx.currentTime;
+        }
+
+        source.start(audioQueueStartTime);
+
+        // Advance the time cursor by the duration of this chunk
+        audioQueueStartTime += buffer.duration;
+        resolve();
+      } catch (err) {
+        console.error("Error scheduling audio buffer:", err);
+        reject(err);
+      }
     };
-    activeSources.add(source);
-    
-    // Check again to ensure continuity
-    if (audioQueueStartTime < ctx.currentTime) {
-       audioQueueStartTime = ctx.currentTime;
-    }
 
-    source.start(audioQueueStartTime);
-    
-    // Advance the time cursor by the duration of this chunk
-    audioQueueStartTime += buffer.duration;
-  } catch (e) {
-    console.error("Error scheduling PCM data:", e);
-  }
+    audioWorker.addEventListener('message', handler);
+    audioWorker.postMessage({ base64, id });
+  });
 };
