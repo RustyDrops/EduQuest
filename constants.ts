@@ -44,38 +44,6 @@ export const STYLE_OPTIONS: OptionItem[] = [
   { id: 'sketch', label: 'Pencil Sketch', locked: true },
 ];
 
-export const MOCK_LESSON_MANIFEST: LessonManifest = {
-  topic: "The Photosynthesis Adventure",
-  gradeLevel: "8th Grade Science",
-  objectives: [
-    "Understand the inputs and outputs of photosynthesis",
-    "Identify the role of chlorophyll and sunlight",
-    "Explain the importance of photosynthesis to life on Earth"
-  ],
-  narrativeHook: "The Great Tree of Life is dying. A thick layer of smog (pollution) has covered the sky, blocking the sun. Without sunlight, the forest cannot breathe. You have been shrunk down to the size of a microscopic nanobot. Your mission: enter a leaf and manually jumpstart the ancient machine.",
-  modules: [
-    {
-      title: "The Chloroplast Gate",
-      concept: "Chlorophyll & Light Absorption",
-      socraticQuestion: "You are standing before the solar panels of the leaf. They are dark and cold. What specific energy source from the sky do we need to clear the smog for?"
-    },
-    {
-      title: "The Water Splitter",
-      concept: "H2O Breakdown",
-      socraticQuestion: "The engine is humming, but it's dry! The roots are pumping something up from the ground. What liquid needs to be mixed here to create electrons?"
-    },
-    {
-      title: "The Sugar Factory",
-      concept: "Glucose Production",
-      socraticQuestion: "Great work! We are making oxygen now. But the tree is still hungry. What sweet substance is the final fuel we are trying to bake in this factory?"
-    }
-  ],
-  approvedSites: [
-    "https://www.nationalgeographic.org/encyclopedia/photosynthesis/",
-    "https://www.pbslearningmedia.org/subjects/science/life-science/plants/photosynthesis/"
-  ]
-};
-
 export const SYSTEM_INSTRUCTION_TEACHER = `
 You are an Expert Instructional Designer and Gamification Architect with over 20 years of experience in creating immersive educational experiences.
 Your goal is to transform a simple "topic" or an uploaded lesson plan file into a "Game Design Document" for an educational adventure.

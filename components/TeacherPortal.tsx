@@ -21,8 +21,8 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   const [activeTab, setActiveTab] = useState<'dashboard' | 'planner' | 'settings'>('dashboard');
   const [topicInput, setTopicInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
-  // Pre-load with mock manifest for prototype
-  const [generatedManifest, setGeneratedManifest] = useState<LessonManifest | null>(MOCK_LESSON_MANIFEST);
+  const [generatedManifest, setGeneratedManifest] = useState<LessonManifest | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
   
   // File Upload State
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -106,7 +106,8 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   const handleGenerate = async () => {
     if (!topicInput && !selectedFile) return;
     setIsGenerating(true);
-    setGeneratedManifest(null); // Clear to show loading state
+    setGeneratedManifest(null);
+    setGenerationError(null);
     
     try {
       // Prepare arguments
@@ -133,21 +134,11 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
         
         setGeneratedManifest(manifest);
       } else {
-        // Fallback for prototype if API fails or no key provided
-        // Simulate network delay
-        await new Promise(resolve => setTimeout(resolve, 2500));
-        
-        setGeneratedManifest({
-          ...MOCK_LESSON_MANIFEST,
-          topic: topicInput,
-          narrativeHook: `(Simulated) The world of ${topicInput} is unravelling. As a digital explorer, you must navigate the data streams to restore balance to the system.`
-        });
+        setGenerationError("The AI failed to generate a valid lesson plan. This could be due to a missing API key, an issue with the AI service, or a problem with the uploaded file. Please check your setup and try again.");
       }
     } catch (error) {
       console.error("Failed to generate", error);
-      // Fallback
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      setGeneratedManifest(MOCK_LESSON_MANIFEST);
+      setGenerationError("An unexpected error occurred while generating the lesson. Please check the console for more details.");
     } finally {
       setIsGenerating(false);
     }
@@ -405,6 +396,16 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                       <Loader2 className="w-4 h-4 animate-spin" />
                       AI is crafting the adventure narrative...
                    </div>
+                </div>
+              )}
+
+              {/* Error State */}
+              {generationError && (
+                <div className="mt-8 border-t border-red-200 pt-6">
+                    <div className="bg-red-50 p-4 rounded-lg border border-red-200">
+                        <h4 className="font-bold text-red-800">Generation Failed</h4>
+                        <p className="text-sm text-red-700 mt-1">{generationError}</p>
+                    </div>
                 </div>
               )}
 
