@@ -1,4 +1,3 @@
-
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { LessonManifest, AdventureConfig } from "../types";
 import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE } from "../constants";
@@ -27,6 +26,30 @@ let currentPlaybackId = 0; // Token to cancel stale streams
 
 // Initialize Audio Worker
 const audioWorker = new AudioWorker();
+
+// Persistent Listener Optimization
+// We use a single listener and a Map to avoid adding/removing listeners for every chunk.
+interface PendingDecode {
+  resolve: (data: Float32Array) => void;
+  reject: (err: any) => void;
+}
+const pendingDecodes = new Map<string, PendingDecode>();
+
+audioWorker.onmessage = (e: MessageEvent) => {
+  const { id, pcmData, error } = e.data;
+
+  const request = pendingDecodes.get(id);
+  if (!request) return;
+
+  pendingDecodes.delete(id);
+
+  if (error) {
+    console.error("Audio Worker Error:", error);
+    request.reject(error);
+  } else {
+    request.resolve(pcmData as Float32Array);
+  }
+};
 
 const getAudioContext = () => {
   if (!audioCtx) {
@@ -330,55 +353,42 @@ export const speakText = async (text: string) => {
   }
 };
 
-const schedulePcmChunk = (base64: string, ctx: AudioContext) => {
-  return new Promise<void>((resolve, reject) => {
+const decodePcm = (base64: string): Promise<Float32Array> => {
+  return new Promise((resolve, reject) => {
     const id = Math.random().toString(36).substring(7);
-    
-    const handler = (e: MessageEvent) => {
-      if (e.data.id !== id) return;
-
-      audioWorker.removeEventListener('message', handler);
-
-      if (e.data.error) {
-        console.error("Audio Worker Error:", e.data.error);
-        reject(e.data.error);
-        return;
-      }
-
-      try {
-        const float32Data = e.data.pcmData as Float32Array;
-        const sampleRate = 24000; // Gemini 2.5 TTS native rate
-
-        const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
-        buffer.copyToChannel(float32Data, 0);
-
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.connect(ctx.destination);
-
-        // Track active sources for cancellation
-        source.onended = () => {
-            activeSources.delete(source);
-        };
-        activeSources.add(source);
-
-        // Check again to ensure continuity
-        if (audioQueueStartTime < ctx.currentTime) {
-           audioQueueStartTime = ctx.currentTime;
-        }
-
-        source.start(audioQueueStartTime);
-
-        // Advance the time cursor by the duration of this chunk
-        audioQueueStartTime += buffer.duration;
-        resolve();
-      } catch (err) {
-        console.error("Error scheduling audio buffer:", err);
-        reject(err);
-      }
-    };
-
-    audioWorker.addEventListener('message', handler);
+    pendingDecodes.set(id, { resolve, reject });
     audioWorker.postMessage({ base64, id });
   });
+};
+
+const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
+  try {
+    const float32Data = await decodePcm(base64);
+    const sampleRate = 24000; // Gemini 2.5 TTS native rate
+
+    const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
+    buffer.copyToChannel(float32Data, 0);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+
+    // Track active sources for cancellation
+    source.onended = () => {
+        activeSources.delete(source);
+    };
+    activeSources.add(source);
+
+    // Check again to ensure continuity
+    if (audioQueueStartTime < ctx.currentTime) {
+        audioQueueStartTime = ctx.currentTime;
+    }
+
+    source.start(audioQueueStartTime);
+
+    // Advance the time cursor by the duration of this chunk
+    audioQueueStartTime += buffer.duration;
+  } catch (err) {
+    console.error("Error scheduling audio buffer:", err);
+  }
 };
