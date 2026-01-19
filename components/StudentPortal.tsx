@@ -62,7 +62,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   // Default to MOCK only if nothing passed in props
-  const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest || MOCK_LESSON_MANIFEST);
+  const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest);
   
   // Pre-loaded image state
   const [preloadedImage, setPreloadedImage] = useState<string | null>(null);
@@ -173,9 +173,9 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     
     // Start Pre-loading the image NOW. 
     // This is the "Establishing Shot" (first image), so we might allow text (noText=false).
-    const manifestToUse = localManifest || MOCK_LESSON_MANIFEST;
+    if (!localManifest) return;
     generateAdventureImage(
-      `Establishing shot of ${selectedEnv.label} with a ${selectedAvatar.label} looking at ${manifestToUse.topic}`, 
+      `Establishing shot of ${selectedEnv.label} with a ${selectedAvatar.label} looking at ${localManifest.topic}`,
       selectedStyle.label,
       false // Allow text for the intro poster-style image
     ).then(img => {
@@ -187,8 +187,12 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
   const handleDevUnlock = () => {
     setIsDevMenuOpen(false);
-    initializeAudio(); // Ensure audio is ready if dev unlock is used
-    startAdventure(localManifest || MOCK_LESSON_MANIFEST);
+    if (localManifest) {
+      initializeAudio(); // Ensure audio is ready if dev unlock is used
+      startAdventure(localManifest);
+    } else {
+      alert("No lesson manifest is available to unlock.");
+    }
   };
 
   const startAdventure = async (overrideManifest?: LessonManifest) => {
@@ -661,9 +665,15 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
             </div>
           </div>
           <h2 className="text-2xl font-bold text-white">Waiting for Mission Authorization</h2>
-          <p className="text-slate-400">The Teacher must unlock the lesson dimension. Stand by, {config.characterType}.</p>
+          <h2 className="text-2xl font-bold text-white">Waiting for Mission Authorization</h2>
           
-          {preloadedImage && (
+          {!localManifest ? (
+            <p className="text-amber-400">Lesson data is not available. The teacher may need to generate a new lesson plan.</p>
+          ) : (
+            <p className="text-slate-400">The Teacher must unlock the lesson dimension. Stand by, {config.characterType}.</p>
+          )}
+
+          {preloadedImage && localManifest && (
              <p className="text-xs text-green-400 mt-4 animate-pulse flex items-center justify-center gap-1">
                <Sparkles className="w-3 h-3" /> Environment Rendered & Ready
              </p>
