@@ -292,39 +292,25 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
            return newMessages;
         });
 
-        // Simple sentence detection to stream audio
-        // We look for punctuation followed by space or newline, but ensure we aren't inside a tag?
-        // Tag syntax: [VISUAL CUE: ...]
-        // If we are inside a tag, we should NOT split.
-        // A simple heuristic: if we see an opening bracket [, wait for closing ].
-
-        // Let's implement a parser loop for the buffer
+        // A more efficient parser that avoids quadratic complexity by tracking bracket depth.
         let i = 0;
+        let bracketDepth = 0;
         while (i < sentenceBuffer.length) {
-            // If we find a sentence terminator
-            if (/[.!?]/.test(sentenceBuffer[i])) {
-                 // Check if it's really the end (followed by space or end of string, though end of string is tricky in stream)
-                 // In stream, we better wait for space or newline after punctuation to be sure.
+            const char = sentenceBuffer[i];
+            if (char === '[') {
+                bracketDepth++;
+            } else if (char === ']') {
+                bracketDepth = Math.max(0, bracketDepth - 1);
+            }
+
+            if (/[.!?]/.test(char) && bracketDepth === 0) {
                  if (i + 1 < sentenceBuffer.length && /\s/.test(sentenceBuffer[i+1])) {
-                     // Potential sentence end.
-                     // Check if we are inside brackets [ ... ]
-                     const textSoFar = sentenceBuffer.substring(0, i + 1);
-                     const openBrackets = (textSoFar.match(/\[/g) || []).length;
-                     const closeBrackets = (textSoFar.match(/\]/g) || []).length;
+                     const sentence = sentenceBuffer.substring(0, i + 1);
+                     queueSpeakText(sentence);
 
-                     if (openBrackets === closeBrackets) {
-                         // Balanced brackets, safe to split
-                         const sentence = sentenceBuffer.substring(0, i + 1);
-
-                         // Queue audio for this sentence (strip tags inside)
-                         // We don't strip tags from accumulatedText (UI), only for Audio.
-                         queueSpeakText(sentence);
-
-                         // Remove from buffer
-                         sentenceBuffer = sentenceBuffer.substring(i + 1);
-                         i = 0; // Restart scan on remainder
-                         continue;
-                     }
+                     sentenceBuffer = sentenceBuffer.substring(i + 1);
+                     i = -1;
+                     bracketDepth = 0;
                  }
             }
             i++;
