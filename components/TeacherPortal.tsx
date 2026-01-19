@@ -27,6 +27,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   // File Upload State
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<{ name: string; type: string; data: string; mimeType: string } | null>(null);
+  const [fileUploadError, setFileUploadError] = useState<string | null>(null);
 
   // Settings State
   const [approvedSitesInput, setApprovedSitesInput] = useState(`nationalgeographic.com\nnasa.gov\npbslearningmedia.org\nsmithsonianmag.com`);
@@ -39,8 +40,14 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
 
     // Reset current file
     setSelectedFile(null);
+    setFileUploadError(null);
 
     const reader = new FileReader();
+
+    reader.onerror = () => {
+        console.error("File reading failed");
+        setFileUploadError("Failed to read the file. Please try again.");
+    };
 
     if (file.type === "application/pdf") {
       reader.onload = (e) => {
@@ -70,7 +77,8 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
            setTopicInput(prev => prev ? prev : `Lesson based on ${file.name}`);
          } catch (err) {
            console.error("Error reading docx", err);
-           alert("Failed to read DOCX file.");
+           setFileUploadError("Failed to parse the DOCX file. Please ensure the file is not corrupted and try again.");
+           if (fileInputRef.current) fileInputRef.current.value = "";
          }
        };
        reader.readAsArrayBuffer(file);
@@ -376,6 +384,25 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                     </>
                 )}
               </div>
+
+              {/* File Upload Error */}
+              {fileUploadError && (
+                  <div className="mt-4 bg-red-50 p-3 rounded-lg border border-red-200 flex items-start gap-2 animate-fade-in">
+                      <div className="text-red-500 mt-0.5">
+                          <X className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1">
+                          <p className="text-sm font-medium text-red-800">Upload Failed</p>
+                          <p className="text-xs text-red-600 mt-0.5">{fileUploadError}</p>
+                      </div>
+                      <button
+                          onClick={() => setFileUploadError(null)}
+                          className="text-red-400 hover:text-red-600 p-1"
+                      >
+                          <X className="w-4 h-4" />
+                      </button>
+                  </div>
+              )}
 
               {/* Loading State Animation */}
               {isGenerating && (
