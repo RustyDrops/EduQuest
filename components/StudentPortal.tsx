@@ -18,6 +18,25 @@ declare global {
   }
 }
 
+// Extracted and Memoized component
+const MessageBubble = React.memo(({ text }: { text: string }) => {
+  // Handles **bold** and *bold*
+  const parts = text.split(/(\*\*.*?\*\*|\*[^*]+?\*)/g);
+  return (
+    <div className="leading-relaxed whitespace-pre-wrap">
+      {parts.map((part, index) => {
+        if (part.startsWith('**') && part.endsWith('**')) {
+          return <strong key={index} className="font-bold text-purple-300">{part.slice(2, -2)}</strong>;
+        }
+        if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+          return <strong key={index} className="font-bold text-purple-300">{part.slice(1, -1)}</strong>;
+        }
+        return part;
+      })}
+    </div>
+  );
+});
+
 const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifest, onBack }) => {
   const [currentState, setCurrentState] = useState<StudentState>(StudentState.SETUP);
   const [config, setConfig] = useState<AdventureConfig>({ characterType: '', environment: '', visualStyle: '' });
@@ -383,21 +402,6 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
     setBadges(prev => [...prev, earnedBadge]);
     setNewBadge(earnedBadge);
-  };
-
-  // Helper to render bold text
-  const renderMessageText = (text: string) => {
-    // Handles **bold** and *bold*
-    const parts = text.split(/(\*\*.*?\*\*|\*[^*]+?\*)/g);
-    return parts.map((part, index) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
-        return <strong key={index} className="font-bold text-purple-300">{part.slice(2, -2)}</strong>;
-      }
-      if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
-        return <strong key={index} className="font-bold text-purple-300">{part.slice(1, -1)}</strong>;
-      }
-      return part;
-    });
   };
 
   const TeacherMenu = () => (
@@ -766,7 +770,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
                   </div>
                 )}
                 {/* Apply Bold Text Parsing here */}
-                <div className="leading-relaxed whitespace-pre-wrap">{renderMessageText(msg.text)}</div>
+                <MessageBubble text={msg.text} />
               </div>
             </div>
           ))}
