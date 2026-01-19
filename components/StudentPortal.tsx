@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2 } from 'lucide-react';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
-import { chatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
+import { streamChatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
 
 interface StudentPortalProps {
   isUnlocked: boolean;
@@ -119,14 +119,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   }, [isUnlocked, currentState, localManifest]);
 
   // Handle Gemini TTS
-  useEffect(() => {
-    const lastMsg = messages[messages.length - 1];
-    // Play audio only for new model messages and if state is Adventure
-    if (lastMsg && lastMsg.role === 'model' && !isLoading && currentState === StudentState.ADVENTURE) {
-      // Small timeout to ensure state is settled, though usually fine
-      setTimeout(() => speakText(lastMsg.text), 10);
-    }
-  }, [messages, isLoading, currentState]);
+  // Removed global useEffect for TTS to support streaming audio instead
+  // Audio is now handled directly in the stream handler
 
   const toggleMic = () => {
     if (isListening) {
@@ -209,6 +203,14 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     }
   };
 
+  // Helper to ensure TTS segments play in order
+  const speakQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const queueSpeakText = (text: string) => {
+      speakQueueRef.current = speakQueueRef.current.then(async () => {
+          await speakText(text);
+      });
+  };
+
   // Modified to accept manual text for auto-send functionality
   const handleSendMessage = async (manualText?: string) => {
     const textToSend = typeof manualText === 'string' ? manualText : inputValue;
@@ -217,15 +219,25 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
     // STOP AUDIO immediately on interaction
     stopAudio();
+    // Reset the queue chain
+    speakQueueRef.current = Promise.resolve();
+
     // Ensure audio context is valid on send
     initializeAudio();
 
     const userMsg = { role: 'user', text: textToSend, timestamp: Date.now() } as ChatMessage;
+    // Optimistically add user message
     setMessages(prev => [...prev, userMsg]);
+
+    // Create a placeholder model message
+    const modelMsgId = Date.now();
+    const modelMsg = { role: 'model', text: '', timestamp: modelMsgId } as ChatMessage;
+    setMessages(prev => [...prev, modelMsg]);
+
     setInputValue(''); // Clear input box
     setIsLoading(true);
 
-    // Construct history from current messages + the new user message we just added (optimistically)
+    // Construct history from current messages (before the placeholder)
     const currentHistory = messages.map(m => ({
       role: m.role,
       parts: [{ text: m.text }]
@@ -234,12 +246,72 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Add the user's latest message to history passed to API
     currentHistory.push({ role: 'user', parts: [{ text: textToSend }]});
 
-    const rawResponse = await chatWithSocraticAI(
+    let accumulatedText = "";
+    let sentenceBuffer = "";
+
+    const rawResponse = await streamChatWithSocraticAI(
       currentHistory, // Send full history including latest
       textToSend, 
       config, 
-      localManifest
+      localManifest,
+      (chunk) => {
+        accumulatedText += chunk;
+        sentenceBuffer += chunk;
+
+        // Update the UI incrementally
+        setMessages(prev => {
+           const newMessages = [...prev];
+           const lastIdx = newMessages.length - 1;
+           if (newMessages[lastIdx].role === 'model') {
+               newMessages[lastIdx].text = accumulatedText;
+           }
+           return newMessages;
+        });
+
+        // Simple sentence detection to stream audio
+        // We look for punctuation followed by space or newline, but ensure we aren't inside a tag?
+        // Tag syntax: [VISUAL CUE: ...]
+        // If we are inside a tag, we should NOT split.
+        // A simple heuristic: if we see an opening bracket [, wait for closing ].
+
+        // Let's implement a parser loop for the buffer
+        let i = 0;
+        while (i < sentenceBuffer.length) {
+            // If we find a sentence terminator
+            if (/[.!?]/.test(sentenceBuffer[i])) {
+                 // Check if it's really the end (followed by space or end of string, though end of string is tricky in stream)
+                 // In stream, we better wait for space or newline after punctuation to be sure.
+                 if (i + 1 < sentenceBuffer.length && /\s/.test(sentenceBuffer[i+1])) {
+                     // Potential sentence end.
+                     // Check if we are inside brackets [ ... ]
+                     const textSoFar = sentenceBuffer.substring(0, i + 1);
+                     const openBrackets = (textSoFar.match(/\[/g) || []).length;
+                     const closeBrackets = (textSoFar.match(/\]/g) || []).length;
+
+                     if (openBrackets === closeBrackets) {
+                         // Balanced brackets, safe to split
+                         const sentence = sentenceBuffer.substring(0, i + 1);
+
+                         // Queue audio for this sentence (strip tags inside)
+                         // We don't strip tags from accumulatedText (UI), only for Audio.
+                         queueSpeakText(sentence);
+
+                         // Remove from buffer
+                         sentenceBuffer = sentenceBuffer.substring(i + 1);
+                         i = 0; // Restart scan on remainder
+                         continue;
+                     }
+                 }
+            }
+            i++;
+        }
+      }
     );
+
+    // Process any remaining text in buffer for audio
+    if (sentenceBuffer.trim()) {
+        queueSpeakText(sentenceBuffer);
+    }
 
     let responseText = rawResponse;
     const missionComplete = rawResponse.includes('MISSION_COMPLETE');
@@ -271,7 +343,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         }
     }
     
-    // Clean text for display and TTS - Remove the tag entirely
+    // Clean text for display - Remove the tag entirely from the FINAL message stored
     responseText = rawResponse.replace(visualCueRegex, '').trim();
 
     if (missionComplete) {
@@ -279,8 +351,16 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       handleMissionComplete();
     }
 
-    const modelMsg = { role: 'model', text: responseText, timestamp: Date.now() } as ChatMessage;
-    setMessages(prev => [...prev, modelMsg]);
+    // Update the message one last time with the cleaned text
+    setMessages(prev => {
+        const newMessages = [...prev];
+        const lastIdx = newMessages.length - 1;
+        if (newMessages[lastIdx].role === 'model') {
+            newMessages[lastIdx].text = responseText;
+        }
+        return newMessages;
+    });
+
     setIsLoading(false);
   };
 

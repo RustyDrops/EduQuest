@@ -201,6 +201,56 @@ export const chatWithSocraticAI = async (
   }
 };
 
+export const streamChatWithSocraticAI = async (
+  history: { role: string; parts: { text: string }[] }[],
+  message: string,
+  config: AdventureConfig,
+  manifest: LessonManifest,
+  onChunk: (text: string) => void
+): Promise<string> => {
+  const ai = createClient();
+
+  const dynamicInstruction = `
+    ${SYSTEM_INSTRUCTION_STUDENT_BASE}
+
+    CURRENT CONTEXT:
+    Student Character: ${config.characterType}
+    Environment: ${config.environment}
+    Visual Style: ${config.visualStyle}
+    Lesson Topic: ${manifest.topic}
+    Core Concept Modules: ${JSON.stringify(manifest.modules)}
+
+    Your goal is to guide them through the modules one by one.
+    Do not lecture. Ask questions.
+  `;
+
+  try {
+    const chat = ai.chats.create({
+      model: "gemini-3-flash-preview",
+      config: {
+        systemInstruction: dynamicInstruction,
+      },
+      history: history,
+    });
+
+    const result = await chat.sendMessageStream({ message: message });
+    let fullText = "";
+
+    for await (const chunk of result.stream) {
+        const chunkText = chunk.text();
+        if (chunkText) {
+          fullText += chunkText;
+          onChunk(chunkText);
+        }
+    }
+
+    return fullText || "I'm having trouble connecting to the adventure dimension. Try again?";
+  } catch (error) {
+    console.error("Error in chat stream:", error);
+    return "The connection to the AI core was interrupted. Please check your API key.";
+  }
+};
+
 // --- GEMINI 2.5 TTS STREAMING IMPLEMENTATION ---
 
 export const speakText = async (text: string) => {
