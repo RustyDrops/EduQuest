@@ -23,6 +23,8 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   const [topicInput, setTopicInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedManifest, setGeneratedManifest] = useState<LessonManifest | null>(null);
+  const [jsonInput, setJsonInput] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
 
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [vocabInput, setVocabInput] = useState('');
@@ -274,10 +276,28 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   React.useEffect(() => {
     if (generatedManifest) {
       localStorage.setItem('eduquest_teacher_manifest', JSON.stringify(generatedManifest));
+      // Sync JSON view if not currently editing (or on initial load)
+      // We check if the parsed jsonInput is different to avoid cursor jumping if we were to sync 2-way constantly
+      // But here we just set it on generation or load.
+      setJsonInput(JSON.stringify(generatedManifest, null, 2));
     } else {
       localStorage.removeItem('eduquest_teacher_manifest');
+      setJsonInput('');
     }
   }, [generatedManifest]);
+
+  const handleJsonChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const newVal = e.target.value;
+    setJsonInput(newVal);
+    try {
+      const parsed = JSON.parse(newVal);
+      setJsonError(null);
+      // Update the actual manifest state so the "Unlock" button works with new data
+      setGeneratedManifest(parsed);
+    } catch (err) {
+      setJsonError("Invalid JSON format. Please check syntax.");
+    }
+  };
 
   const handleClearPlan = () => {
     // Removed confirm for smoother UX during testing
@@ -899,102 +919,22 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                   </div>
 
                   <div className="bg-gray-50 p-6 rounded-lg space-y-6 border border-gray-200">
-                    {/* Objectives */}
-                    {generatedManifest.objectives && generatedManifest.objectives.length > 0 && (
-                      <div className="space-y-2">
-                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Learning Objectives</span>
-                        <div className="space-y-2">
-                          {generatedManifest.objectives.map((obj, i) => (
-                            <div key={i} className="flex gap-2">
-                              <span className="text-gray-400 mt-1">•</span>
-                              <input
-                                type="text"
-                                value={obj}
-                                onChange={(e) => {
-                                  const newManifest = { ...generatedManifest };
-                                  if (newManifest.objectives) {
-                                    newManifest.objectives[i] = e.target.value;
-                                    setGeneratedManifest(newManifest);
-                                  }
-                                }}
-                                className="flex-1 bg-white border border-gray-200 rounded px-2 py-1 text-sm text-gray-700 focus:ring-1 focus:ring-indigo-500 outline-none"
-                              />
-                            </div>
-                          ))}
-                        </div>
+                    <div className="relative">
+                      <div className="flex justify-between items-center mb-2">
+                        <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Raw Adventure Manifest (JSON)</label>
+                        {jsonError && <span className="text-xs text-red-600 font-bold animate-pulse">{jsonError}</span>}
                       </div>
-                    )}
-
-                    {/* Modules / Levels - Editable */}
-                    <div className="space-y-4">
-                      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Game Modules</span>
-                      {generatedManifest.modules?.map((mod, idx) => (
-                        <div key={idx} className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                          <div className="flex justify-between items-center mb-2">
-                            <input
-                              type="text"
-                              value={mod.title}
-                              onChange={(e) => {
-                                const newManifest = { ...generatedManifest };
-                                if (newManifest.modules) newManifest.modules[idx].title = e.target.value;
-                                setGeneratedManifest(newManifest);
-                              }}
-                              className="font-bold text-indigo-600 text-sm bg-transparent border-b border-transparent hover:border-indigo-200 focus:border-indigo-500 outline-none w-1/3"
-                            />
-                            <div className="flex items-center gap-2 w-1/3 justify-end">
-                              <span className="text-xs text-gray-400 font-mono uppercase tracking-wide">Concept:</span>
-                              <input
-                                type="text"
-                                value={mod.concept}
-                                onChange={(e) => {
-                                  const newManifest = { ...generatedManifest };
-                                  if (newManifest.modules) newManifest.modules[idx].concept = e.target.value;
-                                  setGeneratedManifest(newManifest);
-                                }}
-                                className="text-xs text-gray-600 font-mono bg-transparent border-b border-transparent hover:border-gray-300 focus:border-indigo-500 outline-none text-right w-full"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="bg-slate-50 p-2 rounded border border-slate-100">
-                            <label className="text-[10px] uppercase text-slate-400 font-semibold mb-1 block">Socratic Question</label>
-                            <textarea
-                              value={mod.socraticQuestion}
-                              onChange={(e) => {
-                                const newManifest = { ...generatedManifest };
-                                if (newManifest.modules) newManifest.modules[idx].socraticQuestion = e.target.value;
-                                setGeneratedManifest(newManifest);
-                              }}
-                              className="w-full text-sm text-slate-600 italic bg-transparent border-transparent hover:bg-white hover:border-slate-200 rounded p-1 focus:ring-1 focus:ring-indigo-500 outline-none resize-y"
-                              rows={4}
-                            />
-                          </div>
-                        </div>
-                      ))}
+                      <textarea
+                        value={jsonInput}
+                        onChange={handleJsonChange}
+                        className={`w-full h-96 font-mono text-sm bg-slate-900 text-green-400 p-4 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none leading-relaxed ${jsonError ? 'border-2 border-red-500' : 'border border-gray-700'}`}
+                        spellCheck={false}
+                      />
+                      <p className="text-xs text-gray-500 mt-2">
+                        You can directly edit the structure above. Add modules, change questions, or modify objectives.
+                        Ensure the syntax remains valid (commas, quotes, brackets).
+                      </p>
                     </div>
-
-                    {/* Terminology - Editable */}
-                    {generatedManifest.vocabulary && generatedManifest.vocabulary.length > 0 && (
-                      <div className="mt-4">
-                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-2">Vocabulary</span>
-                        <div className="grid grid-cols-1 gap-3">
-                          {generatedManifest.vocabulary.map((term, i) => (
-                            <div key={i} className="text-xs bg-amber-50 px-3 py-2 rounded border border-amber-100 flex flex-col gap-1">
-                              <input
-                                type="text"
-                                value={term}
-                                onChange={(e) => {
-                                  const newManifest = { ...generatedManifest };
-                                  if (newManifest.vocabulary) newManifest.vocabulary[i] = e.target.value;
-                                  setGeneratedManifest(newManifest);
-                                }}
-                                className="font-bold text-amber-900 bg-transparent border-b border-transparent hover:border-amber-300 focus:border-amber-500 outline-none"
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
               )}

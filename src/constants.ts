@@ -22,8 +22,12 @@ import styleSketch from './assets/images/styles/sketch.jpg';
 import styleAnime from './assets/images/styles/anime.jpg';
 import styleWatercolor from './assets/images/styles/watercolor.jpg';
 import styleRealistic from './assets/images/styles/realistic.jpg';
-import styleCartoon from './assets/images/styles/cartoon.jpg';
 import stylePixel from './assets/images/styles/pixel.jpg';
+import styleCartoon from './assets/images/styles/cartoon.jpg';
+
+// AI CONFIGURATION
+export const AI_TEXT_MODEL = "gemini-3-flash-preview";
+export const AI_IMAGE_MODEL = "gemini-3-pro-image-preview";
 
 export const MOCK_STUDENTS: Student[] = [
   { id: '1', name: 'Alex Rivera', avatar: avatarAlex, learningScore: 88, weeklyGrowth: 12, dailyGrowth: 2, status: 'active' },

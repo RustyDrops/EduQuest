@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type, Modality } from "@google/genai";
 import { LessonManifest, AdventureConfig } from "../types";
-import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE } from "../constants";
+import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE, AI_TEXT_MODEL, AI_IMAGE_MODEL } from "../constants";
 import AudioWorker from './audioWorker?worker'; // Vite Worker Import
 
 // Helper to safely get the API key
@@ -115,7 +115,7 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
     }
 
     const responsePromise = ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       contents: { parts },
       config: {
         systemInstruction: SYSTEM_INSTRUCTION_TEACHER,
@@ -217,7 +217,7 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
     */
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-pro-image-preview",
+      model: AI_IMAGE_MODEL,
       contents: { parts: [{ text: fullPrompt }] },
       config: {
         // No responseMimeType for image generation models generally
@@ -274,7 +274,7 @@ export const generateAdventureIntro = async (
     `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       contents: { parts: [{ text: prompt }] },
     });
 
@@ -325,7 +325,7 @@ export const chatWithSocraticAI = async (
 
   try {
     const chat = ai.chats.create({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       config: {
         systemInstruction: dynamicInstruction,
       },
@@ -400,7 +400,7 @@ export const streamChatWithSocraticAI = async (
 
   try {
     const chat = ai.chats.create({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       config: {
         systemInstruction: dynamicInstruction,
       },
@@ -614,7 +614,7 @@ const decodePcm = (input: string | Uint8Array): Promise<Float32Array> => {
 const schedulePcmChunk = async (data: string | Uint8Array, ctx: AudioContext) => {
   try {
     const float32Data = await decodePcm(data);
-    const sampleRate = 24000; // Gemini 2.5 TTS native rate
+    const sampleRate = 24000; // Gemini Native TTS Rate
 
     const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
     buffer.copyToChannel(float32Data as any, 0);
@@ -665,7 +665,7 @@ export const generateQuiz = async (manifest: LessonManifest, history: any[]): Pr
      `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       contents: { parts: [{ text: prompt }] },
       config: { responseMimeType: "application/json" }
     });
@@ -696,7 +696,7 @@ export const generateBadgeConfig = async (topic: string): Promise<{ name: string
     `;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: AI_TEXT_MODEL,
       contents: { parts: [{ text: prompt }] },
       config: { responseMimeType: "application/json" }
     });

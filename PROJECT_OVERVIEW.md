@@ -25,7 +25,7 @@
 - **AI Voice**: [Kyutai PocketTTS](https://github.com/kyutai-labs/pocket-tts) (High-quality, low-latency local text-to-speech)
 
 ### The "Brain" (Generative AI)
-- **Model**: Google Gemini 2.0 Flash (via `@google/genai` SDK)
+- **Model**: Google Gemini 3.0 Flash (via `@google/genai` SDK)
 - **Role**:
     - **Dungeon Master**: Narrates the story, improvises dialogue, and reacts to user choices.
     - **Pedagogue**: Analyzes user answers to check understanding (Socratic method).

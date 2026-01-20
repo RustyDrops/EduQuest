@@ -5,7 +5,6 @@ const client = new GoogleGenAI({ apiKey });
 
 const candidates = [
     "gemini-3-flash-preview",
-    "gemini-2.0-flash-exp", // Verify our current fallback is still good
 ];
 
 async function test() {
