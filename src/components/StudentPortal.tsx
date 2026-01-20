@@ -288,6 +288,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
     let accumulatedText = "";
     let sentenceBuffer = "";
+    let scanIndex = 0;
+    let bracketDepth = 0;
 
     const rawResponse = await streamChatWithSocraticAI(
       currentHistory, // Send full history including latest
@@ -309,9 +311,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
           return newMessages;
         });
 
-        // A more efficient parser that avoids quadratic complexity by tracking bracket depth.
-        let i = 0;
-        let bracketDepth = 0;
+        // Optimized parser loop
+        let i = scanIndex;
         while (i < sentenceBuffer.length) {
           const char = sentenceBuffer[i];
           if (char === '[') {
@@ -320,18 +321,27 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
             bracketDepth = Math.max(0, bracketDepth - 1);
           }
 
-          if (/[.!?]/.test(char) && bracketDepth === 0) {
-            if (i + 1 < sentenceBuffer.length && /\s/.test(sentenceBuffer[i + 1])) {
-              const sentence = sentenceBuffer.substring(0, i + 1);
-              queueSpeakText(sentence);
+          if (bracketDepth === 0 && /[.!?]/.test(char)) {
+            if (i + 1 < sentenceBuffer.length) {
+              if (/\s/.test(sentenceBuffer[i + 1])) {
+                const sentence = sentenceBuffer.substring(0, i + 1);
+                queueSpeakText(sentence);
 
-              sentenceBuffer = sentenceBuffer.substring(i + 1);
-              i = -1;
-              bracketDepth = 0;
+                sentenceBuffer = sentenceBuffer.substring(i + 1);
+                i = -1; // Reset loop
+                scanIndex = 0;
+                bracketDepth = 0;
+              }
+            } else {
+              // End of buffer, but found terminator. Wait for next chunk to confirm space.
+              break;
             }
           }
           i++;
         }
+
+        // Save scan position for next chunk
+        scanIndex = i;
       },
       studentProfile,
       (sentiment) => {
