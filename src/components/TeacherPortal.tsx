@@ -965,8 +965,8 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                                 if (newManifest.modules) newManifest.modules[idx].socraticQuestion = e.target.value;
                                 setGeneratedManifest(newManifest);
                               }}
-                              className="w-full text-sm text-slate-600 italic bg-transparent border-transparent hover:bg-white hover:border-slate-200 rounded p-1 focus:ring-1 focus:ring-indigo-500 outline-none resize-none"
-                              rows={2}
+                              className="w-full text-sm text-slate-600 italic bg-transparent border-transparent hover:bg-white hover:border-slate-200 rounded p-1 focus:ring-1 focus:ring-indigo-500 outline-none resize-y"
+                              rows={4}
                             />
                           </div>
                         </div>

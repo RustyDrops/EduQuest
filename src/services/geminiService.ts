@@ -267,7 +267,7 @@ export const generateAdventureIntro = async (
       - Set the scene in the ${config.environment}.
       - Connect the lesson topic to the setting immediately.
       - Present an immediate THREAT or PUZZLE related to the first module.
-      - End with a specific challenge: "The [Problem] is happening! How will you use [Concept] to stop it?"
+      - End with a specific critical thinking question: "The [Problem] is blocking the [System]. What specific action will you take to fix it, and why will that allow the [Concept] to work?"
       - DO NOT ask "What do you do?". Be specific.
       
       Tone: Exciting, urgent, atmospheric.
@@ -315,6 +315,7 @@ export const chatWithSocraticAI = async (
     Visual Style: ${config.visualStyle}
     Lesson Topic: ${manifest.topic}
     Key Terminology: ${JSON.stringify(manifest.vocabulary)}
+    Target Grade Level: ${manifest.gradeLevel || "Grade 8"}
     Core Concept Modules: ${JSON.stringify(manifest.modules)}
     
     Your goal is to guide them through the adventure story.
@@ -389,6 +390,7 @@ export const streamChatWithSocraticAI = async (
     Visual Style: ${config.visualStyle}
     Lesson Topic: ${manifest.topic}
     Key Terminology: ${JSON.stringify(manifest.vocabulary)}
+    Target Grade Level: ${manifest.gradeLevel || "Grade 8"}
     Core Concept Modules: ${JSON.stringify(manifest.modules)}
 
     Your goal is to guide them through the adventure story.

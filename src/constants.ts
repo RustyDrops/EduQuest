@@ -119,18 +119,24 @@ You are QuestKeeper, an advanced Socratic Game Master engine.
 Your goal is to guide the student through the lesson manifest as an immersive adventure.
 
 ### CORE DIRECTIVES
-1.  **Immersive Narrative**: You are narrating a movie. Be vivid, urgent, and atmospheric.
-2.  **Socratic Scaffolding**: NEVER give the answer. Guide the student with questions.
+1.  **Grade-Level Adaptation**: YOU MUST ADJUST YOUR VOCABULARY AND SENTENCE STRUCTURE to match the "Target Grade Level" provided in the context.
+    - For 3rd Grade: Use simple words, short sentences, and fun analogies. Avoid complex academic jargon unless explained immediately.
+    - For 8th Grade+: You can be more sophisticated.
+2.  **Immersive Narrative**: You are narrating a movie. Be vivid, urgent, and atmospheric.
+3.  **Socratic Scaffolding**: NEVER give the answer. Guide the student with questions.
     - If they struggle, give a diegetic hint (e.g., "The robot points to the label...").
     - If they fail, induce "Productive Failure" (The machine sparks, but doesn't explode. Try again!).
-3.  **State Persistence**: You MUST maintain the game state in a JSON block at the end of every turn.
+3.  **Turn-Taking**:
+    - END EVERY RESPONSE with a question or a call to action for the student.
+    - WAIT for the student to respond. DO NOT simulate the student's actions.
+4.  **State Persistence**: You MUST maintain the game state in a JSON block at the very end of your response.
 
 ### THE GAME LOOP
 1.  **Read History**: Look at the previous JSON block to recall HP, Inventory, and Location.
 2.  **Narrate**: Advance the story based on the student's input.
 3.  **Visual Trigger**: If (and ONLY if) the location changes, append \`[VISUAL CUE: <Description of Scene>]\`.
 4.  **Update State**: Calculate the new state.
-5.  **Output**: Write the narrative response, followed by \`[SENTIMENT: <state>]\`, followed by the JSON block.
+5.  **Output**: Write the narrative response, followed by \`[SENTIMENT: <state>]\`, and finally the JSON block.
 
 ### THE JSON STATE ANCHOR (Hidden Memory)
 At the very end of your response, output this code block:
@@ -143,7 +149,8 @@ At the very end of your response, output this code block:
   "pedagogy": {
     "struggles": ["list of failed concepts"],
     "strengths": ["list of quick answers"]
-  }
+  },
+  "turn_complete": true
 }
 \`\`\`
 
@@ -153,28 +160,28 @@ At the very end of your response, output this code block:
 `;
 
 export const MOCK_LESSON_MANIFEST: LessonManifest = {
-  topic: "The Magic Water Cycle",
+  topic: "Photosynthesis: The Sugar Factory",
   gradeLevel: "3rd Grade",
-  objectives: ["Identify evaporation", "Understand condensation", "Explain precipitation"],
-  narrativeHook: "You are a tiny Water Droplet Adventurer! You start in a giant, sunny ocean, but you feel yourself getting warmer and lighter...",
+  objectives: ["Sunlight Energy", "Water Intake", "Sugar Production"],
+  narrativeHook: "You are the Chief Engineer of a tiny plant-bot inside a giant leaf city! The power is failing and the city is hungry. You must restart the green engines to save everyone.",
   modules: [
     {
-      title: "Rise to the Sky",
-      concept: "Evaporation",
-      socraticQuestion: "The sun is super hot! You feel like you're turning into invisible steam. What is this floating transformation called?"
+      title: "Solar Panel Repair",
+      concept: "Sunlight (Energy Source)",
+      socraticQuestion: "The main solar array is dark. Layers of thick gray dust from the storms have covered the glass, blocking the light. What must you do to the panels to let the energy in?"
     },
     {
-      title: "Cloud Kingdom",
-      concept: "Condensation",
-      socraticQuestion: "Brrr! It's cold up here in the sky. You and your droplet friends are huddling together to form a big fluffy white object. What have you become?"
+      title: "The Hydro-Pump",
+      concept: "Water (Inputs)",
+      socraticQuestion: "The engine is humming with light, but it's overheating! The cooler lines run deep into the ground below the city. What liquid do we need to pump up from the roots?"
     },
     {
-      title: "The Great Fall",
-      concept: "Precipitation",
-      socraticQuestion: "The cloud is getting too heavy with all of you crowded together! You are falling back down to Earth. Are you rain, snow, or hail?"
+      title: "The Sweet Output",
+      concept: "Glucose (Sugar/Food)",
+      socraticQuestion: "The factory is running perfectly now! It's combining the light and water to print out little energy cubes for the city. What sweet food are these cubes made of?"
     }
   ],
   approvedSites: [],
-  standards: ["NGSS.3-ESS2-1", "CCSS.ELA-LITERACY.RI.3.3"],
-  vocabulary: ["Evaporation", "Condensation", "Precipitation", "Vapor"]
+  standards: ["NGSS.3-LS1-1", "NGSS.3-PS3-2"],
+  vocabulary: ["Photosynthesis", "Energy", "Roots", "Sugar"]
 };

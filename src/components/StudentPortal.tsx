@@ -212,9 +212,10 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   useEffect(() => {
     const interval = setInterval(() => {
       if (currentState === StudentState.ADVENTURE) {
+        const realStudent = MOCK_STUDENTS.find(s => s.id === myStudentId);
         socketService.emitPulse({
           id: myStudentId,
-          name: config.characterType || 'Student', // Using character name as name for now
+          name: realStudent ? realStudent.name : (config.characterType || 'Student'),
           status: 'active',
           sentiment: currentSentiment, // Hooked up real sentiment from AI response
           topic: localManifest?.topic || 'Unknown'
@@ -444,6 +445,15 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
           }
           return newMessages;
         });
+
+        // SAFETY BREAK: Prevent infinite loops
+        if (accumulatedText.length > 4000) {
+          // We can't easily "cancel" the stream from inside the callback without a control signal,
+          // but we can stop processing and maybe throw/return to break the loop in the service if we refactored.
+          // For now, we just stop parsing to save UI.
+          // Ideally, streamChatWithSocraticAI should return an abort controller.
+          return;
+        }
 
         // Optimized parser loop
         let i = scanIndex;
