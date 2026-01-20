@@ -4,10 +4,11 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   LineChart, Line
 } from 'recharts';
-import { Users, FileText, Settings, Upload, Lock, Unlock, Play, Loader2, Sparkles, ArrowLeft, Check, Save, File, X } from 'lucide-react';
+import { Users, FileText, Settings, Upload, Lock, Unlock, Play, Loader2, Sparkles, ArrowLeft, Check, Save, File, X, Phone, MessageSquare, Clock, AlertTriangle, Send } from 'lucide-react';
 import { MOCK_STUDENTS, MOCK_LESSON_MANIFEST } from '../constants';
 import { LessonManifest } from '../types';
 import { generateLessonManifest } from '../services/geminiService';
+import { socketService } from '../services/socketService';
 // @ts-ignore
 import mammoth from 'mammoth';
 
@@ -39,14 +40,27 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   // Live Monitor State
   const [isLiveMonitoring, setIsLiveMonitoring] = useState(false);
   // Student Data Persistence
-  const [students, setStudents] = useState(MOCK_STUDENTS);
+  const [students, setStudents] = useState<any[]>(MOCK_STUDENTS);
 
-  // Load students from storage on mount
+  // Real-Time Interaction State
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [chatMessage, setChatMessage] = useState('');
+  const [chatHistory, setChatHistory] = useState<{ [studentId: string]: { from: string, text: string, time: number }[] }>({});
+  const [callingState, setCallingState] = useState<{ [studentId: string]: 'calling' | 'connected' | 'rejected' | 'idle' }>({});
+
+
+  // Load students from storage on mount and sanitize names
   React.useEffect(() => {
     const saved = localStorage.getItem('eduquest_students');
     if (saved) {
       try {
-        setStudents(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        // FORCE RESTORE NAMES from Mock Data to fix "Wizard" overwrite issue
+        const sanitized = parsed.map((s: any) => {
+          const original = MOCK_STUDENTS.find(m => m.id === s.id);
+          return original ? { ...s, name: original.name } : s;
+        });
+        setStudents(sanitized);
       } catch (e) { console.error("Failed to load students", e); }
     } else {
       // Seed storage
@@ -54,19 +68,99 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
     }
   }, []);
 
-  // Poll for updates when Live Monitoring is ON
+  // Handle Socket Connection & Real-Time Updates
   React.useEffect(() => {
-    let interval: any;
     if (isLiveMonitoring) {
-      interval = setInterval(() => {
-        const saved = localStorage.getItem('eduquest_students');
-        if (saved) {
-          setStudents(JSON.parse(saved));
-        }
-      }, 2000); // Poll every 2 seconds
+      socketService.connect();
+      socketService.joinTeacherRoom();
+
+      socketService.onStudentUpdate((updatedStudents) => {
+        // Merge with existing MOCK data to keep avatars/names if missing from pulse
+        setStudents(prev => {
+          const merged = [...prev];
+          updatedStudents.forEach(u => {
+            const idx = merged.findIndex(s => s.id === u.id);
+            if (idx >= 0) {
+              const { name, ...updateData } = u; // Don't overwrite the real name with the character name
+              merged[idx] = { ...merged[idx], ...updateData, status: 'online' }; // Force online if receiving update
+            } else {
+              // New student
+              merged.push({
+                ...u,
+                status: 'online',
+                avatar: `https://api.dicebear.com/7.x/adventurer/svg?seed=${u.name}`,
+                weeklyGrowth: 0,
+                learningScore: 75
+              });
+            }
+          });
+          // Mark others as offline if no update for 10s? 
+          // (SocketIO handles disconnects, so they should be removed from list)
+          // But we want to keep them visible as offline.
+          return merged.map(s => {
+            const found = updatedStudents.find(u => u.id === s.id);
+            return found ? { ...s, ...found, status: 'online' } : { ...s, status: 'offline' };
+          });
+        });
+      });
+
+      socketService.onCallStatus((data) => {
+        setCallingState(prev => ({
+          ...prev,
+          [data.studentId]: data.accepted ? 'connected' : 'rejected'
+        }));
+      });
+
+      socketService.onChatMessage((msg) => {
+        console.log("Teacher received chat", msg);
+        const studentId = msg.fromId || 'unknown'; // Needs to come from Msg
+        // We need to ensure we map 'fromName' or ID correctly
+        // If from 'Teacher', it's an echo.
+
+        // Update history
+        setChatHistory(prev => {
+          const studentHist = prev[studentId] || [];
+          return {
+            ...prev,
+            [studentId]: [...studentHist, { from: msg.from, text: msg.text, time: msg.timestamp }]
+          };
+        });
+      });
     }
-    return () => clearInterval(interval);
+
+    return () => {
+      // Optionally disconnect or just stop listening
+      socketService.off('student_update');
+      socketService.off('call_status');
+      socketService.off('chat_message');
+    };
   }, [isLiveMonitoring]);
+
+
+  const handleCallStudent = (studentId: string) => {
+    socketService.callStudent(studentId);
+    setCallingState(prev => ({ ...prev, [studentId]: 'calling' }));
+  };
+
+  const handleEndChat = (studentId: string) => {
+    socketService.endChat(studentId);
+    setCallingState(prev => ({ ...prev, [studentId]: 'idle' }));
+  };
+
+  const handleSendChat = (studentId: string) => {
+    if (!chatMessage.trim()) return;
+    socketService.sendChatMessage(studentId, chatMessage);
+
+    // Optimistic update
+    setChatHistory(prev => {
+      const studentHist = prev[studentId] || [];
+      return {
+        ...prev,
+        [studentId]: [...studentHist, { from: 'Teacher', text: chatMessage, time: Date.now() }]
+      };
+    });
+    setChatMessage('');
+  };
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -367,37 +461,175 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                   </div>
                 </div>
 
-                {/* Use 'students' state instead of MOCK_STUDENTS in render */}
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4 relative z-10">
+                {/* Use 'students' state (Live Data) */}
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4 relative z-10 w-full overflow-y-auto max-h-[80vh] pb-64">
                   {students.map(student => {
-                    // Mock random sentiment for visualization since we don't have real live data yet
-                    // In a real app, sentiment is a live stream. Here we can simulate it or store it.
-                    const sentiments = ['engaged', 'engaged', 'excited', 'focused'];
-                    const mockSentiment = sentiments[student.name.length % sentiments.length];
+                    const isOffline = student.status === 'offline';
 
+                    // Sentiment Visualization
                     let statusColor = 'bg-green-500';
                     let statusIcon = '😊';
-                    if (mockSentiment === 'frustrated') { statusColor = 'bg-red-500'; statusIcon = '😤'; }
-                    if (mockSentiment === 'bored') { statusColor = 'bg-yellow-500'; statusIcon = '😴'; }
-                    if (mockSentiment === 'excited') { statusColor = 'bg-pink-500'; statusIcon = '🤩'; }
+                    const sentiment = student.sentiment || 'neutral';
+
+                    if (sentiment === 'frustrated') { statusColor = 'bg-red-500'; statusIcon = '😤'; }
+                    if (sentiment === 'bored') { statusColor = 'bg-yellow-500'; statusIcon = '😴'; }
+                    if (sentiment === 'excited') { statusColor = 'bg-pink-500'; statusIcon = '🤩'; }
+                    if (sentiment === 'confused') { statusColor = 'bg-orange-500'; statusIcon = '🤔'; }
+
+                    if (isOffline) {
+                      statusColor = 'bg-red-500'; // Fixed: Red when offline
+                      statusIcon = '⚫';
+                    }
+
+                    // Stuck Timer Calculation (Mock logic: if sentiment is negative, show timer)
+                    const isStuck = ['frustrated', 'confused', 'bored'].includes(sentiment) && !isOffline;
+
+                    // Session Timer (Mock logic based on "last update" or random for prototype)
+                    const sessionTime = Math.floor(Math.random() * 30) + 5; // Mock 5-35 mins
+
+                    const isSelected = selectedStudentId === student.id;
 
                     return (
-                      <div key={student.id} className="bg-white/10 backdrop-blur-sm p-3 rounded-lg border border-white/10 hover:bg-white/20 transition-all cursor-pointer">
-                        <div className="flex items-center gap-3 mb-2">
-                          <div className="relative">
-                            <img src={student.avatar} className="w-8 h-8 rounded-full border border-white/30" />
-                            <div className={`absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-indigo-900 ${statusColor}`}></div>
+                      <div key={student.id} className="relative">
+                        <div
+                          onClick={() => setSelectedStudentId(student.id === selectedStudentId ? null : student.id)}
+                          className={`bg-white/10 backdrop-blur-sm p-3 rounded-lg border transition-all cursor-pointer relative ${isSelected ? 'border-indigo-400 bg-white/20' : 'border-white/10 hover:bg-white/20'}`}
+                        >
+                          <div className="flex items-center gap-3 mb-2">
+                            <div className="relative">
+                              <img src={student.avatar} className={`w-10 h-10 rounded-full border border-white/30 ${isOffline ? 'grayscale opacity-50' : ''}`} />
+                              <div className={`absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-indigo-900 ${statusColor}`}></div>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <span className="font-medium text-sm truncate block">{student.name}</span>
+                              {!isOffline && <span className="text-[10px] text-indigo-300 truncate block opacity-80">{student.topic || 'Exploring...'}</span>}
+                            </div>
                           </div>
-                          <span className="font-medium text-sm truncate">{student.name.split(' ')[0]}</span>
+
+                          <div className="flex justify-between items-center mt-2">
+                            <span className={`text-xs capitalize ${isStuck ? 'text-orange-300 font-bold' : 'text-indigo-200'}`}>
+                              {isOffline ? 'Offline' : sentiment}
+                            </span>
+                            <span className="text-lg">{statusIcon}</span>
+                          </div>
+
+                          {/* Session/Stuck Timer Badge */}
+                          <div className="absolute top-2 right-2 flex items-center gap-1">
+                            {/* Always show session timer if online */}
+                            {!isOffline && (
+                              <div className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full ${isStuck ? 'bg-red-500/80 text-white animate-pulse' : 'bg-black/40 text-indigo-200'}`}>
+                                <Clock className="w-3 h-3" />
+                                <span>{isStuck ? '2m (Stuck)' : `${sessionTime}m`}</span>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-xs text-indigo-200 capitalize">{mockSentiment}</span>
-                          <span className="text-lg">{statusIcon}</span>
-                        </div>
+
+
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Command Deck (Fixed Bottom Panel) */}
+                {selectedStudentId && (() => {
+                  const student = students.find(s => s.id === selectedStudentId);
+                  if (!student) return null;
+
+                  return (
+                    <div className="absolute bottom-0 left-0 right-0 z-30 bg-gray-900/95 backdrop-blur-md border-t border-indigo-500/50 p-4 text-white animate-in slide-in-from-bottom-10 shadow-2xl">
+                      <div className="flex flex-col md:flex-row gap-6 h-48">
+                        {/* 1. Student Info Column */}
+                        <div className="w-1/4 flex flex-col gap-3 border-r border-white/10 pr-4">
+                          <div className="flex items-center gap-3">
+                            <img src={student.avatar} className="w-12 h-12 rounded-full border-2 border-indigo-400" />
+                            <div>
+                              <h3 className="font-bold text-lg">{student.name}</h3>
+                              <p className="text-xs text-indigo-300">Topic: {student.topic || 'Monitoring...'}</p>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-xs">
+                            <div className="bg-white/5 p-2 rounded">
+                              <span className="block text-gray-400">Sentiment</span>
+                              <span className="font-bold capitalize text-white">{student.sentiment || 'Neutral'}</span>
+                            </div>
+                            <div className="bg-white/5 p-2 rounded">
+                              <span className="block text-gray-400">Score</span>
+                              <span className="font-bold text-white">{student.learningScore}</span>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => setSelectedStudentId(null)}
+                            className="mt-auto flex items-center gap-2 text-xs text-gray-400 hover:text-white transition-colors"
+                          >
+                            <ArrowLeft className="w-3 h-3" /> Close Command Deck
+                          </button>
+                        </div>
+
+                        {/* 2. Actions Column */}
+                        <div className="w-1/4 flex flex-col gap-3 justify-center border-r border-white/10 pr-4">
+                          {callingState[student.id] === 'connected' ? (
+                            <button
+                              onClick={() => handleEndChat(student.id)}
+                              className="w-full bg-red-600 hover:bg-red-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all shadow-lg hover:shadow-red-900/20"
+                            >
+                              <Phone className="w-5 h-5" /> End Live Call
+                            </button>
+                          ) : callingState[student.id] === 'calling' ? (
+                            <button disabled className="w-full bg-indigo-800 text-indigo-200 py-3 rounded-lg font-bold flex items-center justify-center gap-2 cursor-wait">
+                              <Loader2 className="w-5 h-5 animate-spin" /> Calling Student...
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => handleCallStudent(student.id)}
+                              className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-lg font-bold flex items-center justify-center gap-2 transition-all shadow-lg hover:shadow-green-900/20"
+                            >
+                              <Phone className="w-5 h-5" /> Start Voice Call
+                            </button>
+                          )}
+
+                          <button className="w-full bg-white/10 hover:bg-white/20 text-white py-2 rounded-lg font-medium text-sm flex items-center justify-center gap-2 transition-colors">
+                            <FileText className="w-4 h-4" /> View Full Profile
+                          </button>
+                        </div>
+
+                        {/* 3. Chat Column */}
+                        <div className="flex-1 flex flex-col gap-2">
+                          <div className="flex-1 bg-black/40 rounded-lg p-3 overflow-y-auto space-y-2 border border-white/5">
+                            {(chatHistory[student.id] || []).map((msg, i) => (
+                              <div key={i} className={`flex ${msg.from === 'Teacher' ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`max-w-[80%] rounded-lg px-3 py-2 text-xs ${msg.from === 'Teacher' ? 'bg-indigo-600 text-white' : 'bg-gray-700 text-gray-200'}`}>
+                                  <p>{msg.text}</p>
+                                </div>
+                              </div>
+                            ))}
+                            {(!chatHistory[student.id] || chatHistory[student.id].length === 0) && (
+                              <div className="h-full flex items-center justify-center text-gray-500 text-xs italic">
+                                No messages yet. Start the conversation!
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex gap-2">
+                            <input
+                              value={chatMessage}
+                              onChange={e => setChatMessage(e.target.value)}
+                              placeholder={`Message ${student.name}...`}
+                              className="flex-1 bg-white/10 border-white/10 border rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                              onKeyDown={e => e.key === 'Enter' && handleSendChat(student.id)}
+                            />
+                            <button
+                              onClick={() => handleSendChat(student.id)}
+                              className="bg-indigo-600 hover:bg-indigo-500 text-white p-2.5 rounded-lg transition-colors"
+                            >
+                              <Send className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

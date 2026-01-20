@@ -1,13 +1,29 @@
 from flask import Flask, request, send_file, jsonify
 from flask_cors import CORS
+from flask_socketio import SocketIO, emit, join_room, leave_room
 import io
 import torch
 import soundfile as sf
 import numpy as np
+import time
 
 # Initialize Flask
 app = Flask(__name__)
 CORS(app) # Allow cross-origin requests from the React App
+
+# Initialize SocketIO (Async mode prefer 'eventlet', fallback to threading)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet')
+
+# --------------------------
+# STATE MANAGEMENT
+# --------------------------
+# Store active students: { sid: { id, name, status, sentiment, topic, last_update } }
+STUDENTS = {}
+TEACHER_ROOM = 'teachers'
+
+# --------------------------
+# TTS LOGIC
+# --------------------------
 
 # Initialize TTS Model
 print("Loading Kyutai PocketTTS Model... (This may take a moment)")
@@ -70,7 +86,8 @@ def health():
         "status": "ok", 
         "engine": "pocket-tts", 
         "loaded": HAS_TTS, 
-        "error": INIT_ERROR
+        "error": INIT_ERROR,
+        "students_online": len(STUDENTS)
     })
 
 @app.route('/speak', methods=['POST'])
@@ -100,25 +117,16 @@ def speak():
         audio_out = tts.generate_audio(voice_state, text) 
         
         # Handle return types
-        # Usually returns just the tensor, or tuple (tensor, sample_rate)
-        # If just tensor, we need to know sample rate. 
-        # Inspection showed 'sample_rate' property on the class!
-        
         sample_rate = 24000 # Default fallback
         if hasattr(tts, 'sample_rate'):
              sample_rate = tts.sample_rate
 
-        # Debugging: Log key attributes
-        # print(f"   ... Output type: {type(audio_out)}")
-        
         # Handle tuple return (audio, sr) vs single tensor
         if isinstance(audio_out, tuple):
             audio_tensor, sr = audio_out
             sample_rate = sr
         else:
             audio_tensor = audio_out
-
-        # print(f"   ... Tensor type: {type(audio_tensor)}")
         
         # Convert Torch Tensor to Numpy
         if hasattr(audio_tensor, 'cpu'):
@@ -129,8 +137,6 @@ def speak():
              # Fallback if it's a list or other
             audio_data = np.array(audio_tensor)
             
-        # print(f"   ... Numpy shape: {audio_data.shape}, dtype: {audio_data.dtype}")
-
         # Ensure 1D or 2D for soundfile
         if audio_data.ndim > 2:
             audio_data = audio_data.squeeze()
@@ -139,7 +145,6 @@ def speak():
         buffer = io.BytesIO()
         sf.write(buffer, audio_data, sample_rate, format='WAV')
         buffer.seek(0)
-        # print("   ... WAV encoded successfully")
 
         return send_file(
             buffer,
@@ -176,7 +181,6 @@ def stream_audio():
                 return
 
             # Stream generation
-            # Returns torch.Tensor chunks
             stream = tts.generate_audio_stream(voice_state, text)
             
             for i, chunk in enumerate(stream):
@@ -202,8 +206,125 @@ def stream_audio():
 
     return app.response_class(generate_chunks(), mimetype='application/octet-stream')
 
+# --------------------------
+# SOCKET.IO HANDLERS
+# --------------------------
+
+@socketio.on('connect')
+def handle_connect():
+    print(f"🔌 Client connected: {request.sid}")
+
+@socketio.on('disconnect')
+def handle_disconnect():
+    sid = request.sid
+    if sid in STUDENTS:
+        print(f"❌ Student Disconnected: {STUDENTS[sid].get('name', 'Unknown')}")
+        del STUDENTS[sid]
+        # Notify teachers
+        emit('student_update', list(STUDENTS.values()), to=TEACHER_ROOM)
+    else:
+        print(f"🔌 Client disconnected: {sid}")
+
+@socketio.on('join_teacher')
+def handle_teacher_join():
+    print(f"👩‍🏫 Teacher joined: {request.sid}")
+    join_room(TEACHER_ROOM)
+    # Send current list
+    emit('student_update', list(STUDENTS.values()), to=TEACHER_ROOM)
+
+@socketio.on('student_pulse')
+def handle_pulse(data):
+    # data: { id, name, status, sentiment, topic }
+    sid = request.sid
+    if sid not in STUDENTS:
+        # New student
+        print(f"✨ New Student Detected: {data.get('name')}")
+    
+    # Update state
+    STUDENTS[sid] = {
+        **data,
+        'sid': sid,
+        'last_update': time.time()
+    }
+    
+    # Broadcast to teachers immediately (or throttle in prod)
+    emit('student_update', list(STUDENTS.values()), to=TEACHER_ROOM)
+
+@socketio.on('call_request')
+def handle_call_request(data):
+    # Teacher -> Student
+    # data: { targetStudentId }
+    target_sid = None
+    for sid, s in STUDENTS.items():
+        if s['id'] == data['targetStudentId']:
+            target_sid = sid
+            break
+    
+    if target_sid:
+        print(f"📞 Call Request: Teacher -> {STUDENTS[target_sid]['name']}")
+        emit('incoming_call', {'from': 'Teacher'}, to=target_sid)
+    else:
+        print(f"⚠️ Call Failed: Student {data['targetStudentId']} not found")
+
+@socketio.on('call_response')
+def handle_call_response(data):
+    # Student -> Teacher (Accept/Deny)
+    # data: { accepted: bool }
+    sid = request.sid
+    student = STUDENTS.get(sid)
+    if student:
+        print(f"📞 Call Response from {student['name']}: {data['accepted']}")
+        # Notify teachers
+        emit('call_status', {
+            'studentId': student['id'], 
+            'accepted': data['accepted']
+        }, to=TEACHER_ROOM)
+
+@socketio.on('chat_message')
+def handle_chat_message(data):
+    # Can flow both ways
+    # data: { to: 'teacher' | studentId, text: str, from: str }
+    
+    if data.get('to') == 'teacher':
+        # Student -> Teacher
+        emit('chat_message', {
+            'fromId': STUDENTS.get(request.sid, {}).get('id'),
+            'fromName': STUDENTS.get(request.sid, {}).get('name'),
+            'text': data['text'],
+            'timestamp': time.time()
+        }, to=TEACHER_ROOM)
+        
+    else:
+        # Teacher -> Student
+        target_id = data.get('to')
+        target_sid = None
+        for sid, s in STUDENTS.items():
+            if s['id'] == target_id:
+                target_sid = sid
+                break
+        
+        if target_sid:
+            emit('chat_message', {
+                'from': 'Teacher',
+                'text': data['text'],
+                'timestamp': time.time()
+            }, to=target_sid)
+
+@socketio.on('end_chat')
+def handle_end_chat(data):
+    # Teacher -> Student
+    target_id = data.get('studentId')
+    target_sid = None
+    for sid, s in STUDENTS.items():
+        if s['id'] == target_id:
+            target_sid = sid
+            break
+            
+    if target_sid:
+        print(f"📞 Chat Ended by Teacher for {STUDENTS[target_sid]['name']}")
+        emit('chat_ended', {}, to=target_sid)
+
 if __name__ == '__main__':
-    print("🚀 Kyutai TTS Server running on http://localhost:5050")
-    print("   - POST /speak (Returns WAV file)")
-    print("   - POST /stream (Returns Raw PCM Int16, 24kHz)")
-    app.run(host='0.0.0.0', port=5050, threaded=True)
+    print("🚀 EduQuest Real-Time Server (TTS + SocketIO) running on http://localhost:5050")
+    # socketio.run wraps app.run
+    socketio.run(app, host='0.0.0.0', port=5050, debug=False)

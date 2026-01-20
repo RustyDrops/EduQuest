@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2, AlertCircle } from 'lucide-react';
+import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, VolumeX, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2, AlertCircle, Phone, PhoneOff, MessageSquare } from 'lucide-react';
 import Modal from './Modal';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
-import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
+import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem, Sentiment } from '../types';
 import { streamChatWithSocraticAI, generateAdventureImage, generateAdventureIntro, speakText, initializeAudio, stopAudio } from '../services/geminiService';
+import { socketService } from '../services/socketService';
 
 interface StudentPortalProps {
   isUnlocked: boolean;
@@ -54,8 +55,17 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [isImageLoading, setIsImageLoading] = useState(false); // New state for image loading animation
   const [isListening, setIsListening] = useState(false);
   const [currentImage, setCurrentImage] = useState<string>(selectedEnv.image || '');
+  const [isAudioEnabled, setIsAudioEnabled] = useState(true);
   const [badges, setBadges] = useState<Badge[]>(INITIAL_BADGES);
   const [showSRModal, setShowSRModal] = useState(false);
+
+  // Real-Time / Live Chat State
+  const [isIncomingCall, setIsIncomingCall] = useState(false);
+  const [isLiveChatActive, setIsLiveChatActive] = useState(false);
+  const [currentSentiment, setCurrentSentiment] = useState<Sentiment>('engaged');
+  // We use a predefined student ID for the socket (mocked here, but would be auth-based)
+  const [myStudentId] = useState(MOCK_STUDENTS[0].id); // Default to 's1'
+
 
   // Badge/Reward State
   const [newBadge, setNewBadge] = useState<Badge | null>(null);
@@ -142,6 +152,94 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       setLocalManifest(lessonManifest);
     }
   }, [lessonManifest]);
+
+  // SOCKET.IO INTEGRATION
+  useEffect(() => {
+    socketService.connect();
+
+    // Setup Listeners
+    socketService.onIncomingCall((data) => {
+      setIsIncomingCall(true);
+      // Optional: Play ringtone
+    });
+
+    socketService.onChatMessage((msg) => {
+      // Teacher Message
+      // Add to main chat history
+      const newMsg: ChatMessage = {
+        role: 'model', // Use 'model' role for styling (or add a new 'teacher' role supported by UI)
+        text: `**${msg.from}:** ${msg.text}`, // Prefix with sender name
+        timestamp: Date.now()
+      };
+      setMessages(prev => [...prev, newMsg]);
+      speakText(msg.text); // Optional: Read it out
+    });
+
+    socketService.onChatEnded(() => {
+      setIsLiveChatActive(false);
+      setToastMessage("Teacher ended the chat session.");
+
+      // Find the last AI narrative message (filtered out teacher messages)
+      setMessages(prev => {
+        // Look backwards for a model message that ISN'T from the teacher
+        // Teacher messages start with "**Teacher:**" or "**[Name]:**"
+        const lastNarrative = [...prev].reverse().find(m =>
+          m.role === 'model' && !m.text.startsWith('**')
+        );
+
+        const resumeText = lastNarrative
+          ? `*The connection closes. Your AI Guide returns...*\n\n${lastNarrative.text}`
+          : "*The connection closes. Your AI Guide returns.* Ready to continue the adventure?";
+
+        return [...prev, {
+          role: 'model',
+          text: resumeText,
+          timestamp: Date.now()
+        }];
+      });
+
+      // Resume Audio Context if needed
+      initializeAudio();
+    });
+
+    // Cleanup
+    return () => {
+      socketService.disconnect();
+    };
+  }, []);
+
+  // PULSE EMITTER (Heartbeat)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (currentState === StudentState.ADVENTURE) {
+        socketService.emitPulse({
+          id: myStudentId,
+          name: config.characterType || 'Student', // Using character name as name for now
+          status: 'active',
+          sentiment: currentSentiment, // Hooked up real sentiment from AI response
+          topic: localManifest?.topic || 'Unknown'
+        });
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [currentState, config, localManifest, myStudentId]);
+
+  const handleAcceptCall = () => {
+    setIsIncomingCall(false);
+    setIsLiveChatActive(true);
+    socketService.respondToCall(true);
+
+    setMessages(prev => [...prev, {
+      role: 'model',
+      text: "*Incoming Transmission from Teacher...*",
+      timestamp: Date.now()
+    }]);
+  };
+
+  const handleDenyCall = () => {
+    setIsIncomingCall(false);
+    socketService.respondToCall(false);
+  };
 
   useEffect(() => {
     // If we are waiting and it gets unlocked, move to adventure
@@ -270,6 +368,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // Helper to ensure TTS segments play in order
   const speakQueueRef = useRef<Promise<void>>(Promise.resolve());
   const queueSpeakText = (text: string) => {
+    if (!isAudioEnabled) return; // Mute check
     speakQueueRef.current = speakQueueRef.current.then(async () => {
       await speakText(text);
     });
@@ -306,6 +405,16 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Construct history from current messages
     // Note: We DO NOT add the current 'textToSend' here, because it is passed as the 'message' argument
     // to sendMessageStream, which adds it to the session automatically.
+
+    // --- LIVE CHAT INTERCEPT ---
+    if (isLiveChatActive) {
+      // Send to Teacher via Socket
+      socketService.sendChatMessage('teacher', textToSend);
+      setIsLoading(false); // Stop loading spinner immediately
+      return;
+    }
+    // ---------------------------
+
     const currentHistory = messages.map(m => ({
       role: m.role,
       parts: [{ text: m.text }]
@@ -372,11 +481,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       (sentiment) => {
         // Handle Sentiment Change
         console.log("Detected Sentiment:", sentiment);
-        // In a real app, strict state sync would happen here.
-        // For now, we can show a transient toast or debug indicator if needed, 
-        // but the main requirement is just parsing it (which geminiService does) 
-        // and exposing it (which we do here).
-        // Future: Update student profile in DB.
+        setCurrentSentiment(sentiment as Sentiment); // Update local state for heartbeat
       }
     );
 
@@ -420,7 +525,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     }
 
     // Clean text for display - Remove the tag entirely from the FINAL message stored
-    responseText = rawResponse.replace(visualCueRegex, '').replace(/\[SENTIMENT:\s*(\w+)\]/gi, '').trim();
+    responseText = rawResponse.replace(visualCueRegex, '').replace(/\[SENTIMENT:\s*(\w+)\]/gi, '').replace(/```json[\s\S]*?```/gi, '').trim();
 
     if (questComplete) {
       responseText = responseText.replace('QUEST_COMPLETE', '').trim();
@@ -789,6 +894,42 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       )}
       {/* Teacher Menu Removed Here */}
 
+      {/* INCOMING CALL OVERLAY */}
+      {isIncomingCall && (
+        <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-slate-800 p-8 rounded-2xl border border-indigo-500 shadow-2xl max-w-sm w-full text-center space-y-6 animate-in zoom-in-95 duration-200">
+            <div className="relative w-24 h-24 mx-auto">
+              <div className="absolute inset-0 bg-indigo-500 rounded-full animate-ping opacity-25"></div>
+              <div className="bg-indigo-600 rounded-full w-full h-full flex items-center justify-center z-10 relative border-4 border-slate-800">
+                <Phone className="w-10 h-10 text-white animate-pulse" />
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xl font-bold text-white">Incoming Call</h3>
+              <p className="text-indigo-200 mt-1">Teacher is requesting live chat</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <button
+                onClick={handleDenyCall}
+                className="bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/50 py-3 rounded-xl font-semibold flex items-center justify-center gap-2 transition-all"
+              >
+                <PhoneOff className="w-5 h-5" />
+                Deny
+              </button>
+              <button
+                onClick={handleAcceptCall}
+                className="bg-green-600 hover:bg-green-500 text-white py-3 rounded-xl font-semibold flex items-center justify-center gap-2 transition-all shadow-lg shadow-green-600/20"
+              >
+                <Phone className="w-5 h-5" />
+                Accept
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Badge Earned Overlay */}
       {newBadge && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md animate-in fade-in duration-500">
@@ -825,6 +966,20 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
           alt="Adventure Scene"
           className="w-full h-full object-cover opacity-80 transition-opacity duration-1000"
         />
+
+        {/* Audio Toggle Overlay */}
+        <div className="absolute top-4 right-4 z-[25] flex gap-2">
+          <button
+            onClick={() => {
+              if (isAudioEnabled) stopAudio();
+              setIsAudioEnabled(!isAudioEnabled);
+            }}
+            className="p-2 bg-black/50 hover:bg-black/70 rounded-full text-white backdrop-blur-sm transition-colors border border-white/20"
+            title={isAudioEnabled ? "Mute Audio" : "Unmute Audio"}
+          >
+            {isAudioEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5 text-red-500" />}
+          </button>
+        </div>
 
         {/* Loading Overlay */}
         {isImageLoading && (

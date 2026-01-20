@@ -1,4 +1,6 @@
 
+export type Sentiment = 'engaged' | 'bored' | 'frustrated' | 'confused' | 'excited';
+
 export interface Student {
   id: string;
   name: string;
@@ -7,7 +9,7 @@ export interface Student {
   weeklyGrowth: number;
   dailyGrowth: number;
   status: 'active' | 'offline';
-  currentSentiment?: 'engaged' | 'bored' | 'frustrated' | 'confused' | 'excited';
+  currentSentiment?: Sentiment;
   lastIntervention?: number;
 }
 

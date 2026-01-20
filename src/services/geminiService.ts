@@ -444,6 +444,8 @@ export const speakText = async (text: string) => {
   // Extra cleaning
   let cleanText = text.replace(/\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi, '').trim();
   cleanText = cleanText.replace(/\[SENTIMENT:\s*(\w+)\]/gi, '').trim();
+  // Strip the "Hidden State" JSON block so it is not read aloud
+  cleanText = cleanText.replace(/```json[\s\S]*?```/gi, '').trim();
   cleanText = cleanText.replace(/\*\*/g, '').replace(/\*/g, '');
 
   if (cleanText.length === 0) return;
@@ -457,7 +459,7 @@ export const speakText = async (text: string) => {
   try {
     const controller = new AbortController();
     // Shorter timeout for FIRST BYTE (latency check), but long enough for stream
-    const timeoutId = setTimeout(() => controller.abort(), 2000);
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
 
     const response = await fetch(LOCAL_TTS_URL, {
       method: 'POST',
