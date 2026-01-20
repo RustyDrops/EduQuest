@@ -5,7 +5,7 @@ import {
   LineChart, Line
 } from 'recharts';
 import { Users, FileText, Settings, Upload, Lock, Unlock, Play, Loader2, Sparkles, ArrowLeft, Check, Save, File, X } from 'lucide-react';
-import { MOCK_STUDENTS, MOCK_LESSON_MANIFEST } from '../constants';
+import { MOCK_STUDENTS } from '../constants';
 import { LessonManifest } from '../types';
 import { generateLessonManifest } from '../services/geminiService';
 // @ts-ignore
