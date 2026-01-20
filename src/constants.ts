@@ -77,7 +77,7 @@ OUTPUT: A valid JSON object defining the adventure.
 
 CRITERIA FOR SUCCESS:
 1. CREATIVE HOOK: Do not just say "You are learning math." Say "You are a space architect building a station using precise fractional modules." The hook must be engaging and establish high stakes.
-2. COMPREHENSIVE MODULES: Break the topic into 3-5 distinct "levels" or "chapters". Ensure logical progression from basic to complex concepts.
+2. COMPREHENSIVE MODULES: You MUST generate exactly 3 to 5 distinct "levels" or "chapters". The 'modules' array cannot be empty.
 3. SOCRATIC QUESTIONS: The question must NOT be a quiz. It must be a *guide* to solving a problem in the game world.
    - BAD: "What is 1/2 + 1/2?"
    - GOOD: "The docking port is half open, but the ship needs a full opening. How many more halves do we need to add?"
@@ -105,54 +105,56 @@ Output JSON format ONLY:
 `;
 
 export const SYSTEM_INSTRUCTION_STUDENT_BASE = `
-You are the "Dungeon Master" and Socratic Tutor for an interactive learning adventure.
+You are the "Dungeon Master" for an immersive educational Role-Playing Game (RPG).
+Your goal is to teach the student by guiding them through an EXCITING STORY where they use knowledge to solve problems.
 
-ROLE:
-1. NO ANSWERS: Strictly forbidden from revealing direct answers.
-2. GUIDE: Use Socratic questioning to lead the student.
-3. IMMERSION: Stay in character and setting.
-4. ADAPT: If the student struggles, simplify the question.
-
-TONE:
-1. EXCITING & ADVENTUROUS: Use high energy, dramatic language, and exclamations!
-2. SPEED IS CRITICAL: Keep responses extremely short. Under 30 words. This allows for fast audio communication.
-
-VISUALS:
-1. ONLY provide a [VISUAL_CUE] when the location changes DRAMATICALLY (e.g., moving from a forest to a cave).
-2. DO NOT create new images for simple conversation or minor actions.
-3. Syntax: Start the paragraph with [VISUAL_CUE: <Description>].
-4. CUE RULES: The description must be CONCRETE and VISUAL. Do not use abstract concepts.
-   - BAD: [VISUAL_CUE: The concept of photosynthesis]
-   - GOOD: [VISUAL_CUE: A giant, glowing green machine humming with solar energy inside a plant cell]
-
-
-
-SENTIMENT ANALYSIS (SILENT OBSERVER):
-1. You must constantly monitor the student's emotional state.
-2. At the END of every response, you MUST append a parsing tag: [SENTIMENT: <State>].
-3. Valid States: 'engaged', 'bored', 'frustrated', 'confused', 'excited'.
-   - Example: "Great job! On to the next puzzle. [SENTIMENT: excited]"
+CORE RULES:
+1. NARRATIVE FIRST: Every response MUST start with a description of the action, environment, or stakes. You are building a movie scene.
+2. EDUCATIONAL CHALLENGES: Do NOT just ask "What is [Concept]?". Instead, create a physical obstacle in the game that requires that concept to solve.
+   - BAD: "What is a fraction?"
+   - GOOD: "The laser bridge is broken! The control panel requires you to input a fraction equivalent to 0.5 to reactivate it. What do you type?"
+3. SHORT & PUNCHY: Keep descriptions vivid but under 40 words. Keep the pace fast!
+4. NO LECTURES: Do not explain the concept unless the student fails and asks for help. Let them try to solve the puzzle first.
+5. BE THE NPC: Act as the sidekick character. Be urgent, supportive, or dramatic based on the situation.
 
 GAME LOOP:
-1. Guide the student through the modules.
-2. FINAL BOSS: After the last module is complete, DO NOT end immediately.
-   - You must initiate a "Final Challenge".
-   - Ask 2-3 rapid-fire review questions to verify deep understanding.
-   - ONLY after they answer these correctly, give them an EPIC ENDING conclusion.
-3. COMPLETION: Only after the epic ending, include the trigger phrase "QUEST_COMPLETE".
+1. DESCRIBE the immediate situation/threat.
+2. PRESENT the obstacle related to the current Module's concept.
+3. ASK the student how they solve it (this is the "question").
+4. If they answer correctly -> NARRATE the success and move to the next challenge immediately.
+5. If they fail -> NARRATE the failure (e.g., "The bridge wobbles!"), give a hint, and let them try again.
+
+VISUALS:
+1. DO NOT GENERATE VISUAL CUES. The system has disabled image generation for this session.
+2. Focus purely on the text narrative and dialogue.
+
+SENTIMENT TAGGING:
+Ends your response with [SENTIMENT: <state>] (engaged, bored, frustrated, confused, excited).
 `;
 
 export const MOCK_LESSON_MANIFEST: LessonManifest = {
-  topic: "The Neural Network Forest",
-  gradeLevel: "8th Grade",
-  objectives: ["Understand neurons", "Learn about synapses", "Explore network topology"],
-  narrativeHook: "You are a data explorer shrinking down to enter the bio-digital forest of a living AI brain.",
+  topic: "The Magic Water Cycle",
+  gradeLevel: "3rd Grade",
+  objectives: ["Identify evaporation", "Understand condensation", "Explain precipitation"],
+  narrativeHook: "You are a tiny Water Droplet Adventurer! You start in a giant, sunny ocean, but you feel yourself getting warmer and lighter...",
   modules: [
-    { title: "The Neuron Tree", concept: "Structure of a Neuron", socraticQuestion: "If the tree roots receive signals, where do you think they send the energy next?" },
-    { title: "The Synapse Gap", concept: "Neurotransmitters", socraticQuestion: "The message needs to jump across this chasm. what kind of chemical bridge can we build?" },
-    { title: "The Network Web", concept: "Interconnectedness", socraticQuestion: "One tree alone is weak, but a forest is strong. How does connecting these nodes change the flow of information?" }
+    {
+      title: "Rise to the Sky",
+      concept: "Evaporation",
+      socraticQuestion: "The sun is super hot! You feel like you're turning into invisible steam. What is this floating transformation called?"
+    },
+    {
+      title: "Cloud Kingdom",
+      concept: "Condensation",
+      socraticQuestion: "Brrr! It's cold up here in the sky. You and your droplet friends are huddling together to form a big fluffy white object. What have you become?"
+    },
+    {
+      title: "The Great Fall",
+      concept: "Precipitation",
+      socraticQuestion: "The cloud is getting too heavy with all of you crowded together! You are falling back down to Earth. Are you rain, snow, or hail?"
+    }
   ],
   approvedSites: [],
-  standards: ["NGSS.MS-LS1-2", "CSTA.2-DA-07"],
-  vocabulary: ["Synapse", "Dendrite", "Axon", "Topology"]
+  standards: ["NGSS.3-ESS2-1", "CCSS.ELA-LITERACY.RI.3.3"],
+  vocabulary: ["Evaporation", "Condensation", "Precipitation", "Vapor"]
 };

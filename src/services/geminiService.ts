@@ -72,9 +72,14 @@ export const initializeAudio = async () => {
 };
 
 export const stopAudio = () => {
+  // 1. Stop Browser Native TTS
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+
   const ctx = getAudioContext();
 
-  // 1. Invalidate any ongoing TTS streams
+  // 2. Invalidate any ongoing TTS streams
   currentPlaybackId++;
 
   // 2. Stop all currently playing sources
@@ -109,8 +114,8 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview",
+    const responsePromise = ai.models.generateContent({
+      model: "gemini-3-flash-preview",
       contents: { parts },
       config: {
         systemInstruction: SYSTEM_INSTRUCTION_TEACHER,
@@ -133,42 +138,58 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
                 }
               }
             },
-            approvedSites: { type: Type.ARRAY, items: { type: Type.STRING } }
+            approvedSites: { type: Type.ARRAY, items: { type: Type.STRING } },
+            standards: { type: Type.ARRAY, items: { type: Type.STRING } },
+            vocabulary: { type: Type.ARRAY, items: { type: Type.STRING } }
           }
         }
       }
     });
 
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Request timed out after 45 seconds")), 45000)
+    );
+
+    const response = await Promise.race([responsePromise, timeoutPromise]) as any;
+
     if (response.text) {
       // 1. Strip Markdown Code Blocks if present (Common Gemini behavior)
       let cleanJson = response.text.replace(/```json\n?|```/g, "").trim();
+
+      console.log("--- RAW AI RESPONSE ---");
+      console.log(cleanJson);
+      console.log("-----------------------");
 
       // 2. Parse JSON
       let parsed: any;
       try {
         parsed = JSON.parse(cleanJson);
+        console.log("--- PARSED OBJECT ---", parsed);
       } catch (e) {
         console.error("JSON Parse Error:", e);
         return null;
       }
 
       // 3. Strict Type Sanitization
-      return {
+      const finalManifest = {
         topic: String(parsed.topic || "Untitled Lesson"),
         gradeLevel: String(parsed.gradeLevel || "Grade 8"),
-        narrativeHook: String(parsed.narrativeHook || "Welcome to the adventure."),
         objectives: Array.isArray(parsed.objectives) ? parsed.objectives.map(String) : [],
+        narrativeHook: String(parsed.narrativeHook || "Welcome to the adventure."),
         modules: Array.isArray(parsed.modules)
           ? parsed.modules.map((m: any) => ({
             title: String(m?.title || "Untitled Module"),
             concept: String(m?.concept || "General Concept"),
-            socraticQuestion: String(m?.socraticQuestion || "What do you think?")
+            socraticQuestion: String(m?.socraticQuestion || "Explore this concept.")
           }))
           : [],
         approvedSites: Array.isArray(parsed.approvedSites) ? parsed.approvedSites.map(String) : [],
         standards: Array.isArray(parsed.standards) ? parsed.standards.map(String) : [],
         vocabulary: Array.isArray(parsed.vocabulary) ? parsed.vocabulary.map(String) : []
       };
+
+      console.log("--- FINAL MANIFEST ---", finalManifest);
+      return finalManifest;
     }
     return null;
   } catch (error) {
@@ -181,9 +202,19 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
   const ai = createClient();
   try {
     let fullPrompt = `Scene description: ${prompt}. Art style: ${style}. High quality, immersive, educational context.`;
+    // STRICTLY NO TEXT FOR ALL IMAGES (Correcting previous split logic)
+    // The user wants absolutely no text, even on opening movie posters, to avoid AI gibberish.
+    const strictNoTextPrompt = " ABSOLUTELY NO TEXT. NO WORDS, NO LABELS, NO WATERMARKS, NO SIGNAGE, NO TYPOGRAPHY. Pure visual illustration only.";
+
+    fullPrompt += strictNoTextPrompt;
+
+    /* REPLACED LOGIC:
     if (noText) {
-      fullPrompt += " NO text, NO words, NO labels, NO typography, clear visual only.";
-    }
+      fullPrompt += " ABSOLUTELY NO TEXT...";
+    } else {
+      fullPrompt += " Cinematic composition, movie poster style.";
+    } 
+    */
 
     const response = await ai.models.generateContent({
       model: "gemini-3-pro-image-preview",
@@ -191,7 +222,7 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
       config: {
         // No responseMimeType for image generation models generally
         imageConfig: {
-          aspectRatio: "1:1",
+          aspectRatio: "9:16", // Changed to Portrait to match Sidebar
           imageSize: "1K"
         }
       }
@@ -206,6 +237,51 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
   } catch (error) {
     console.error("Error generating image:", error);
     return null;
+  }
+};
+
+export const generateAdventureIntro = async (
+  config: AdventureConfig,
+  manifest: LessonManifest,
+  studentName: string
+): Promise<string> => {
+  const ai = createClient();
+  try {
+    const firstModule = manifest.modules && manifest.modules.length > 0 ? manifest.modules[0] : null;
+    const firstModuleContext = firstModule ? `First Module: ${firstModule.title} (Concept: ${firstModule.concept})` : "General Investigation";
+
+    const prompt = `
+      You are the Dungeon Master for an educational adventure.
+      
+      CONTEXT:
+      Student: ${studentName} (Playing as: ${config.characterType})
+      Setting: ${config.environment}
+      Visual Style: ${config.visualStyle}
+      Lesson Topic: ${manifest.topic}
+      Narrative Hook: ${manifest.narrativeHook}
+      ${firstModuleContext}
+
+      TASK:
+      Write a short, immersive opening paragraph (2-3 sentences max) to start the adventure. 
+      - Address the student by their character type (e.g., "Welcome, Detective ${studentName}" or just "Detective").
+      - Set the scene in the ${config.environment}.
+      - Connect the lesson topic to the setting immediately.
+      - Present an immediate THREAT or PUZZLE related to the first module.
+      - End with a specific challenge: "The [Problem] is happening! How will you use [Concept] to stop it?"
+      - DO NOT ask "What do you do?". Be specific.
+      
+      Tone: Exciting, urgent, atmospheric.
+    `;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: { parts: [{ text: prompt }] },
+    });
+
+    return response.text?.trim() || `Welcome, ${config.characterType}! You are in the ${config.environment}. Your quest: ${manifest.topic}. Begin!`;
+  } catch (error) {
+    console.error("Error generating intro:", error);
+    return `Welcome, ${config.characterType}! You have arrived at the ${config.environment}. Your mission: ${manifest.topic}.`;
   }
 };
 
@@ -238,10 +314,12 @@ export const chatWithSocraticAI = async (
     Environment: ${config.environment}
     Visual Style: ${config.visualStyle}
     Lesson Topic: ${manifest.topic}
+    Key Terminology: ${JSON.stringify(manifest.vocabulary)}
     Core Concept Modules: ${JSON.stringify(manifest.modules)}
     
-    Your goal is to guide them through the modules one by one.
-    Do not lecture. Ask questions.
+    Your goal is to guide them through the adventure story.
+    Use the 'modules' as the plot points for the story.
+    Make them be the hero who solves the problems!
   `;
 
   try {
@@ -310,10 +388,12 @@ export const streamChatWithSocraticAI = async (
     Environment: ${config.environment}
     Visual Style: ${config.visualStyle}
     Lesson Topic: ${manifest.topic}
+    Key Terminology: ${JSON.stringify(manifest.vocabulary)}
     Core Concept Modules: ${JSON.stringify(manifest.modules)}
 
-    Your goal is to guide them through the modules one by one.
-    Do not lecture. Ask questions.
+    Your goal is to guide them through the adventure story.
+    Use the 'modules' as the plot points for the story.
+    Make them be the hero who solves the problems!
   `;
 
   try {
@@ -329,8 +409,8 @@ export const streamChatWithSocraticAI = async (
     let fullText = "";
 
     // @ts-ignore
-    for await (const chunk of result.stream) {
-      const chunkText = chunk.text();
+    for await (const chunk of result) {
+      const chunkText = chunk.text;
       if (chunkText) {
         fullText += chunkText;
 
@@ -361,74 +441,175 @@ export const streamChatWithSocraticAI = async (
 export const speakText = async (text: string) => {
   if (!text || text.trim().length === 0) return;
 
-  // Extra cleaning to ensure we don't speak tags if regex failed earlier
+  // Extra cleaning
   let cleanText = text.replace(/\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi, '').trim();
+  cleanText = cleanText.replace(/\[SENTIMENT:\s*(\w+)\]/gi, '').trim();
   cleanText = cleanText.replace(/\*\*/g, '').replace(/\*/g, '');
 
   if (cleanText.length === 0) return;
 
-  const ctx = getAudioContext();
-  // Ensure we try to resume if suspended, though initializeAudio should have handled this
-  if (ctx.state === 'suspended') {
-    try {
-      await ctx.resume();
-    } catch (e) {
-      console.warn("Could not resume audio context:", e);
-    }
-  }
+  // --- BROWSER NATIVE TTS (INSTANT SPEED) ---
+  // The user requested a faster tool. Web Speech API is zero-latency.
 
-  // Reset the queue timer if we've fallen behind (e.g. new sentence started)
-  // Use a tiny buffer to prevent cutting off if we are slightly desynced
-  if (audioQueueStartTime < ctx.currentTime) {
-    audioQueueStartTime = ctx.currentTime + 0.01; // Start almost immediately (10ms buffer)
-  }
-
-  const ai = createClient();
-  const myPlaybackId = currentPlaybackId; // Capture ID for this run
+  // --- POCKET TTS SERVER (PRIORITY: STREAMING) ---
+  const LOCAL_TTS_URL = 'http://localhost:5050/stream';
 
   try {
-    // Use generateContentStream for audio chunking
-    const responseStream = await ai.models.generateContentStream({
-      model: "gemini-2.5-flash-preview-tts",
-      contents: { parts: [{ text: cleanText }] },
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            // Switched to Kore (Female) as requested
-            prebuiltVoiceConfig: { voiceName: 'Kore' },
-          },
-        },
-      },
+    const controller = new AbortController();
+    // Shorter timeout for FIRST BYTE (latency check), but long enough for stream
+    const timeoutId = setTimeout(() => controller.abort(), 2000);
+
+    const response = await fetch(LOCAL_TTS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: cleanText }),
+      signal: controller.signal
     });
 
-    for await (const chunk of responseStream) {
-      // Check if we've been stopped/cancelled
-      if (myPlaybackId !== currentPlaybackId) {
-        break;
+    clearTimeout(timeoutId);
+
+    if (response.ok && response.body) {
+      const reader = response.body.getReader();
+      const ctx = getAudioContext();
+
+      // Ensure context is running
+      if (ctx.state === 'suspended') await ctx.resume();
+
+      // Ensure we append to the end of the current queue
+      // If the queue is in the past, reset it to now
+      if (audioQueueStartTime < ctx.currentTime) {
+        audioQueueStartTime = ctx.currentTime;
       }
 
-      const base64Audio = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (base64Audio) {
-        await schedulePcmChunk(base64Audio, ctx);
-      }
+      // Keep track of this specific playback session
+      const playbackId = currentPlaybackId;
+
+      const processStream = async () => {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (currentPlaybackId !== playbackId) {
+              // Playback was cancelled / stopped
+              await reader.cancel();
+              break;
+            }
+
+            // Value is Uint8Array (PCM Int16 Bytes)
+            if (value) {
+              await schedulePcmChunk(value, ctx);
+            }
+          }
+        } catch (e) {
+          console.error("Stream Playback Error", e);
+        }
+      };
+
+      await processStream();
+
+      // Return a promise that resolves when the audio finishes playing
+      return new Promise<void>((resolve) => {
+        const checkDone = () => {
+          // If cancelled
+          if (currentPlaybackId !== playbackId) {
+            resolve();
+            return;
+          }
+          // If queue has drained
+          if (ctx.currentTime >= audioQueueStartTime - 0.1) {
+            resolve();
+          } else {
+            setTimeout(checkDone, 100);
+          }
+        };
+        checkDone();
+      });
     }
-  } catch (error) {
-    console.error("TTS Stream Error:", error);
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') {
+      console.warn("Local TTS Stream Failed, falling back to browser", e);
+    }
+  }
+
+  // --- BROWSER NATIVE TTS (FALLBACK) ---
+  if ('speechSynthesis' in window) {
+    // Cancel any previous speaking to ensure new sentence cuts through immediately
+    // window.speechSynthesis.cancel(); 
+    // Actually, for sentence chaining, we don't want to cancel global, just queue.
+    // But StudentPortal handles queuing. 
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+
+    // Select a decent voice if available
+    let voices = window.speechSynthesis.getVoices();
+
+    // Chrome specific: Voices might not be loaded yet. Wait for them up to 500ms.
+    if (!voices || voices.length === 0) {
+      await new Promise<void>(resolve => {
+        const check = () => {
+          voices = window.speechSynthesis.getVoices();
+          if (voices.length > 0) resolve();
+        };
+        window.speechSynthesis.onvoiceschanged = check;
+        setTimeout(resolve, 500); // Give up after 500ms
+      });
+      // Refresh list one last time
+      voices = window.speechSynthesis.getVoices();
+    }
+
+    // Try to find a "Female" or "Natural" or "Google" voice
+    // "Microsoft Zira" is a common detailed female voice on Windows
+    // "Google US English" is often female
+    const preferredVoice = voices.find(v =>
+      v.name.includes("Zira") ||
+      v.name.includes("Female") ||
+      (v.name.includes("Google") && v.name.includes("English")) ||
+      v.name.includes("Natural")
+    ) || voices[0];
+
+    if (preferredVoice) utterance.voice = preferredVoice;
+
+    // Smoother settings: Slower rate and slightly higher pitch often sound less robotic
+    utterance.rate = 0.9;
+    utterance.pitch = 1.05;
+
+    // Return a promise that resolves when THIS utterance finishes
+    // This allows the queue in StudentPortal to play them in order
+    return new Promise<void>((resolve) => {
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve(); // Resolve anyway to not block queue
+      window.speechSynthesis.speak(utterance);
+    });
   }
 };
 
-const decodePcm = (base64: string): Promise<Float32Array> => {
+/* GEMINI TTS IMPLEMENTATION (SAVED FOR LATER)
+export const speakTextGemini = async (text: string) => {
+  ... (previous code) ...
+};
+*/
+
+const decodePcm = (input: string | Uint8Array): Promise<Float32Array> => {
   return new Promise((resolve, reject) => {
     const id = Math.random().toString(36).substring(7);
     pendingDecodes.set(id, { resolve, reject });
-    audioWorker.postMessage({ base64, id });
+
+    if (typeof input === 'string') {
+      audioWorker.postMessage({ base64: input, id });
+    } else {
+      // Transfer the buffer to avoid copy
+      // We must clone if we want to reuse the buffer, but here we can transfer
+      // Note: fetch streams give us a Uint8Array backed by a buffer.
+      // We should copy the slice we need or transfer the buffer. 
+      // Safer to just send the view and let the worker handle it (structured clone).
+      audioWorker.postMessage({ buffer: input, id });
+    }
   });
 };
 
-const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
+const schedulePcmChunk = async (data: string | Uint8Array, ctx: AudioContext) => {
   try {
-    const float32Data = await decodePcm(base64);
+    const float32Data = await decodePcm(data);
     const sampleRate = 24000; // Gemini 2.5 TTS native rate
 
     const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
@@ -492,5 +673,41 @@ export const generateQuiz = async (manifest: LessonManifest, history: any[]): Pr
   } catch (e) {
     console.error("Quiz gen error", e);
     return [];
+  }
+};
+
+export const generateBadgeConfig = async (topic: string): Promise<{ name: string; description: string; visualPrompt: string }> => {
+  const ai = createClient();
+  try {
+    const prompt = `
+      You are rewarding a student for completing a lesson on: "${topic}".
+      Generate a cool, academic-fantasy RPG badge achievement.
+
+      OUTPUT JSON ONLY:
+      {
+        "name": "Title of Badge (Max 3 words, e.g. 'Neural Architect', 'Fraction Master')",
+        "description": "Short 1-sentence description of the achievement",
+        "visualPrompt": "Description of the badge icon for an image generator (vector art style, circular, gold border)"
+      }
+    `;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: { parts: [{ text: prompt }] },
+      config: { responseMimeType: "application/json" }
+    });
+
+    if (response.text) {
+      return JSON.parse(response.text);
+    }
+    throw new Error("No badge data");
+  } catch (error) {
+    console.error("Badge Gen Error", error);
+    // Fallback
+    return {
+      name: `Master of ${topic}`,
+      description: `Completed the ${topic} quest.`,
+      visualPrompt: `Gold badge icon representing ${topic}, vector art`
+    };
   }
 };

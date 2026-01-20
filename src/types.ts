@@ -42,8 +42,8 @@ export interface LessonManifest {
     socraticQuestion: string;
   }[];
   approvedSites: string[];
-  standards?: string[];
-  vocabulary?: string[];
+  standards: string[];
+  vocabulary: string[];
 }
 
 export interface OptionItem {

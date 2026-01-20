@@ -36,6 +36,38 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  // Live Monitor State
+  const [isLiveMonitoring, setIsLiveMonitoring] = useState(false);
+  // Student Data Persistence
+  const [students, setStudents] = useState(MOCK_STUDENTS);
+
+  // Load students from storage on mount
+  React.useEffect(() => {
+    const saved = localStorage.getItem('eduquest_students');
+    if (saved) {
+      try {
+        setStudents(JSON.parse(saved));
+      } catch (e) { console.error("Failed to load students", e); }
+    } else {
+      // Seed storage
+      localStorage.setItem('eduquest_students', JSON.stringify(MOCK_STUDENTS));
+    }
+  }, []);
+
+  // Poll for updates when Live Monitoring is ON
+  React.useEffect(() => {
+    let interval: any;
+    if (isLiveMonitoring) {
+      interval = setInterval(() => {
+        const saved = localStorage.getItem('eduquest_students');
+        if (saved) {
+          setStudents(JSON.parse(saved));
+        }
+      }, 2000); // Poll every 2 seconds
+    }
+    return () => clearInterval(interval);
+  }, [isLiveMonitoring]);
+
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -113,6 +145,59 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
     }
   };
 
+  // Persistence Logic
+  React.useEffect(() => {
+    const savedTopic = localStorage.getItem('eduquest_teacher_topic');
+    const savedManifest = localStorage.getItem('eduquest_teacher_manifest');
+
+    if (savedTopic) {
+      setTopicInput(savedTopic);
+    } else {
+      setTopicInput(MOCK_LESSON_MANIFEST.topic);
+    }
+
+    if (savedManifest) {
+      try {
+        setGeneratedManifest(JSON.parse(savedManifest));
+      } catch (e) {
+        console.error("Failed to parse saved manifest", e);
+        setGeneratedManifest(MOCK_LESSON_MANIFEST);
+      }
+    } else {
+      // Default to Mock for testing purposes as requested
+      setGeneratedManifest(MOCK_LESSON_MANIFEST);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (topicInput) {
+      localStorage.setItem('eduquest_teacher_topic', topicInput);
+    } else {
+      localStorage.removeItem('eduquest_teacher_topic');
+    }
+  }, [topicInput]);
+
+  React.useEffect(() => {
+    if (generatedManifest) {
+      localStorage.setItem('eduquest_teacher_manifest', JSON.stringify(generatedManifest));
+    } else {
+      localStorage.removeItem('eduquest_teacher_manifest');
+    }
+  }, [generatedManifest]);
+
+  const handleClearPlan = () => {
+    // Removed confirm for smoother UX during testing
+    setTopicInput('');
+    setVocabInput(''); // Clear vocab too
+    setGeneratedManifest(null);
+    setSelectedFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+
+    // Force clear storage immediately
+    localStorage.removeItem('eduquest_teacher_topic');
+    localStorage.removeItem('eduquest_teacher_manifest');
+  };
+
   const handleGenerate = async () => {
     if (!topicInput && !selectedFile) return;
     setIsGenerating(true);
@@ -143,10 +228,18 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
 
       if (manifest) {
         // Apply local settings overrides if needed (optional)
-        const sites = approvedSitesInput.split('\n').filter(s => s.trim().length > 0);
-        manifest.approvedSites = sites.length > 0 ? sites : manifest.approvedSites;
+        // Apply local settings overrides if needed (optional)
+        // const sites = approvedSitesInput.split('\n').filter(s => s.trim().length > 0);
+        // manifest.approvedSites = sites.length > 0 ? sites : manifest.approvedSites;
+
+        // Apply local settings overrides if needed (optional)
+        // Apply local settings overrides if needed (optional)
+        // const sites = approvedSitesInput.split('\n').filter(s => s.trim().length > 0);
+        // manifest.approvedSites = sites.length > 0 ? sites : manifest.approvedSites;
 
         setGeneratedManifest(manifest);
+        // Switch to dashboard immediately on save
+        setActiveTab('dashboard');
       } else {
         setGenerationError("The AI failed to generate a valid lesson plan. This could be due to a missing API key, an issue with the AI service, or a problem with the uploaded file. Please check your setup and try again.");
       }
@@ -208,6 +301,17 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
           >
             <Settings className="w-4 h-4" /> Approved Sites
           </button>
+          {generatedManifest && !isSessionUnlocked && (
+            <div className="pt-4 mt-4 border-t border-gray-100">
+              <button
+                onClick={() => onUnlockSession(generatedManifest)}
+                className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-green-600 text-white rounded-lg text-sm font-bold hover:bg-green-700 shadow-sm transition-all"
+              >
+                <Unlock className="w-4 h-4" /> Unlock Session
+              </button>
+              <p className="text-xs text-center text-gray-400 mt-2">Ready: {generatedManifest.topic}</p>
+            </div>
+          )}
         </nav>
       </aside>
 
@@ -218,61 +322,84 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
             <header className="flex justify-between items-center">
               <h2 className="text-2xl font-bold text-gray-900">Class Performance Dashboard</h2>
               <div className="flex gap-3">
-                <button className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-md text-sm font-medium hover:bg-gray-50 shadow-sm flex items-center gap-2">
-                  <Loader2 className="w-3 h-3 text-green-500 animate-pulse" /> Live Monitoring
+                {/* Debug Log */}
+                {(() => {
+                  console.log("TeacherPortal Render - Tab:", activeTab, "Manifest:", !!generatedManifest, "Unlocked:", isSessionUnlocked);
+                  return null;
+                })()}
+
+                {generatedManifest && isSessionUnlocked && (
+                  <span className="px-3 py-1.5 bg-indigo-100 text-indigo-700 rounded-md text-sm font-medium flex items-center gap-2">
+                    <Play className="w-4 h-4" /> Session Active
+                  </span>
+                )}
+
+                <button
+                  onClick={() => setIsLiveMonitoring(!isLiveMonitoring)}
+                  className={`px-3 py-1.5 border rounded-md text-sm font-medium shadow-sm flex items-center gap-2 transition-colors ${isLiveMonitoring
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                >
+                  <Loader2 className={`w-3 h-3 ${isLiveMonitoring ? 'text-indigo-600 animate-spin' : 'text-gray-400'}`} />
+                  {isLiveMonitoring ? 'Live Monitoring On' : 'Start Live Monitoring'}
                 </button>
                 <div className="text-sm text-gray-500 self-center">Last updated: Just now</div>
               </div>
             </header>
 
             {/* Live Sentiment Grid */}
-            <div className="bg-gradient-to-r from-indigo-900 to-purple-900 p-6 rounded-xl text-white shadow-lg relative overflow-hidden">
-              <div className="absolute top-0 right-0 p-32 bg-white opacity-5 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
-              <div className="flex justify-between items-end mb-6 relative z-10">
-                <div>
-                  <h3 className="text-lg font-bold flex items-center gap-2"><Sparkles className="w-5 h-5 text-yellow-300" /> Real-Time Engagement</h3>
-                  <p className="text-indigo-200 text-sm">AI-detected student sentiment and attention levels.</p>
+            {isLiveMonitoring && (
+              <div className="bg-gradient-to-r from-indigo-900 to-purple-900 p-6 rounded-xl text-white shadow-lg relative overflow-hidden animate-in fade-in slide-in-from-top-4 duration-500">
+                <div className="absolute top-0 right-0 p-32 bg-white opacity-5 rounded-full blur-3xl transform translate-x-1/2 -translate-y-1/2"></div>
+                <div className="flex justify-between items-end mb-6 relative z-10">
+                  <div>
+                    <h3 className="text-lg font-bold flex items-center gap-2"><Sparkles className="w-5 h-5 text-yellow-300" /> Real-Time Engagement</h3>
+                    <p className="text-indigo-200 text-sm">AI-detected student sentiment and attention levels.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2">
+                      <FileText className="w-4 h-4" /> Generate Quiz
+                    </button>
+                    <button className="px-4 py-2 bg-pink-600 hover:bg-pink-500 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2">
+                      <Users className="w-4 h-4" /> Start Boss Battle
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <button className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2">
-                    <FileText className="w-4 h-4" /> Generate Quiz
-                  </button>
-                  <button className="px-4 py-2 bg-pink-600 hover:bg-pink-500 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2">
-                    <Users className="w-4 h-4" /> Start Boss Battle
-                  </button>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 relative z-10">
-                {MOCK_STUDENTS.map(student => {
-                  // Mock random sentiment for visualization since we don't have real live data yet
-                  const sentiments = ['engaged', 'engaged', 'engaged', 'bored', 'frustrated', 'excited'];
-                  const mockSentiment = sentiments[student.name.length % sentiments.length];
+                {/* Use 'students' state instead of MOCK_STUDENTS in render */}
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-4 relative z-10">
+                  {students.map(student => {
+                    // Mock random sentiment for visualization since we don't have real live data yet
+                    // In a real app, sentiment is a live stream. Here we can simulate it or store it.
+                    const sentiments = ['engaged', 'engaged', 'excited', 'focused'];
+                    const mockSentiment = sentiments[student.name.length % sentiments.length];
 
-                  let statusColor = 'bg-green-500';
-                  let statusIcon = '😊';
-                  if (mockSentiment === 'frustrated') { statusColor = 'bg-red-500'; statusIcon = '😤'; }
-                  if (mockSentiment === 'bored') { statusColor = 'bg-yellow-500'; statusIcon = '😴'; }
-                  if (mockSentiment === 'excited') { statusColor = 'bg-pink-500'; statusIcon = '🤩'; }
+                    let statusColor = 'bg-green-500';
+                    let statusIcon = '😊';
+                    if (mockSentiment === 'frustrated') { statusColor = 'bg-red-500'; statusIcon = '😤'; }
+                    if (mockSentiment === 'bored') { statusColor = 'bg-yellow-500'; statusIcon = '😴'; }
+                    if (mockSentiment === 'excited') { statusColor = 'bg-pink-500'; statusIcon = '🤩'; }
 
-                  return (
-                    <div key={student.id} className="bg-white/10 backdrop-blur-sm p-3 rounded-lg border border-white/10 hover:bg-white/20 transition-all cursor-pointer">
-                      <div className="flex items-center gap-3 mb-2">
-                        <div className="relative">
-                          <img src={student.avatar} className="w-8 h-8 rounded-full border border-white/30" />
-                          <div className={`absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-indigo-900 ${statusColor}`}></div>
+                    return (
+                      <div key={student.id} className="bg-white/10 backdrop-blur-sm p-3 rounded-lg border border-white/10 hover:bg-white/20 transition-all cursor-pointer">
+                        <div className="flex items-center gap-3 mb-2">
+                          <div className="relative">
+                            <img src={student.avatar} className="w-8 h-8 rounded-full border border-white/30" />
+                            <div className={`absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-indigo-900 ${statusColor}`}></div>
+                          </div>
+                          <span className="font-medium text-sm truncate">{student.name.split(' ')[0]}</span>
                         </div>
-                        <span className="font-medium text-sm truncate">{student.name.split(' ')[0]}</span>
+                        <div className="flex justify-between items-center">
+                          <span className="text-xs text-indigo-200 capitalize">{mockSentiment}</span>
+                          <span className="text-lg">{statusIcon}</span>
+                        </div>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-xs text-indigo-200 capitalize">{mockSentiment}</span>
-                        <span className="text-lg">{statusIcon}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Stats Grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -382,22 +509,30 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
 
         {activeTab === 'planner' && (
           <div className="max-w-4xl mx-auto space-y-8">
-            <header>
-              <h2 className="text-2xl font-bold text-gray-900">AI Lesson Architect</h2>
-              <p className="text-gray-500">Upload a plan or start with a topic to generate an interactive adventure.</p>
+            <header className="flex justify-between items-center">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-900">AI Lesson Architect</h2>
+                <p className="text-gray-500">Upload a plan or start with a topic to generate an interactive adventure.</p>
+              </div>
+              <button
+                onClick={handleClearPlan}
+                className="px-3 py-1 bg-white border border-gray-200 text-gray-500 hover:text-red-600 hover:border-red-200 rounded text-xs font-medium transition-colors"
+              >
+                Clear / New Plan
+              </button>
             </header>
 
             <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 space-y-6">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Lesson Topic</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={topicInput}
-                    onChange={(e) => setTopicInput(e.target.value)}
-                    placeholder="e.g., The French Revolution, Plate Tectonics, Fractions"
-                    className="flex-1 rounded-lg border-gray-300 border px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
-                  />
+                <label className="block text-sm font-medium text-gray-700 mb-2">Manual Plan Entry</label>
+                <p className="text-xs text-gray-500 mb-2">Use your favorite AI to create your lesson plan and paste it here.</p>
+                <textarea
+                  value={topicInput}
+                  onChange={(e) => setTopicInput(e.target.value)}
+                  placeholder="Paste your full lesson plan content here..."
+                  className="w-full h-48 rounded-lg border-gray-300 border p-4 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none font-mono text-sm"
+                />
+                <div className="flex justify-end mt-2">
                   <button
                     onClick={handleGenerate}
                     disabled={isGenerating || (!topicInput && !selectedFile)}
@@ -406,12 +541,12 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                     {isGenerating ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Creating...</span>
+                        <span>Processing...</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4" />
-                        <span>Generate Manifest</span>
+                        <span>Process & Save Plan</span>
                       </>
                     )}
                   </button>
@@ -493,7 +628,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                   </div>
                   <div className="flex items-center justify-center gap-2 mt-4 text-indigo-600 text-sm">
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    AI is crafting the adventure narrative...
+                    AI is crafting a Lesson Plan...
                   </div>
                 </div>
               )}
@@ -508,81 +643,132 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                 </div>
               )}
 
-              {/* Result State */}
+              {/* Result State - Editable Form */}
               {!isGenerating && generatedManifest && (
                 <div className="mt-8 border-t border-gray-100 pt-6 animate-fade-in">
                   <div className="flex justify-between items-start mb-4">
                     <div>
                       <h3 className="text-lg font-bold text-gray-900">{generatedManifest.topic}</h3>
-                      <p className="text-sm text-gray-500">{generatedManifest.gradeLevel} • {generatedManifest.modules?.length || 0} Modules</p>
+                      <p className="text-sm text-gray-500">{generatedManifest.gradeLevel} • {generatedManifest.modules?.length || 0} Phases</p>
                     </div>
-                    {!isSessionUnlocked ? (
-                      <button
-                        onClick={() => onUnlockSession(generatedManifest)}
-                        className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 flex items-center gap-2 shadow-sm"
-                      >
-                        <Unlock className="w-4 h-4" /> Unlock for Students
-                      </button>
-                    ) : (
-                      <button disabled className="px-4 py-2 bg-gray-100 text-gray-500 rounded-lg flex items-center gap-2 cursor-default">
-                        <Play className="w-4 h-4" /> Session Active
-                      </button>
-                    )}
+                    {/* Save Button for Edits */}
+                    <button
+                      onClick={() => {
+                        // In a real app, this might save to a backend. 
+                        // For now we just acknowledge the save for the session state.
+                        setSaveSuccess(true);
+                        setTimeout(() => setSaveSuccess(false), 2000);
+                      }}
+                      className="px-4 py-2 bg-indigo-100 text-indigo-700 hover:bg-indigo-200 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors"
+                    >
+                      {saveSuccess ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+                      {saveSuccess ? 'Plan Saved' : 'Save Changes'}
+                    </button>
                   </div>
 
-                  <div className="bg-gray-50 p-4 rounded-lg space-y-4">
-                    <div>
-                      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Narrative Hook</span>
-                      <p className="text-gray-700 mt-1 italic">"{generatedManifest.narrativeHook}"</p>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-gray-50 p-6 rounded-lg space-y-6 border border-gray-200">
+                    {/* Objectives */}
+                    {generatedManifest.objectives && generatedManifest.objectives.length > 0 && (
+                      <div className="space-y-2">
+                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Learning Objectives</span>
+                        <div className="space-y-2">
+                          {generatedManifest.objectives.map((obj, i) => (
+                            <div key={i} className="flex gap-2">
+                              <span className="text-gray-400 mt-1">•</span>
+                              <input
+                                type="text"
+                                value={obj}
+                                onChange={(e) => {
+                                  const newManifest = { ...generatedManifest };
+                                  if (newManifest.objectives) {
+                                    newManifest.objectives[i] = e.target.value;
+                                    setGeneratedManifest(newManifest);
+                                  }
+                                }}
+                                className="flex-1 bg-white border border-gray-200 rounded px-2 py-1 text-sm text-gray-700 focus:ring-1 focus:ring-indigo-500 outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Modules / Levels - Editable */}
+                    <div className="space-y-4">
+                      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block">Game Modules</span>
                       {generatedManifest.modules?.map((mod, idx) => (
-                        <div key={idx} className="bg-white p-3 rounded border border-gray-200">
-                          <div className="font-medium text-indigo-600 mb-1">{mod.title}</div>
-                          <div className="text-xs text-gray-500">{mod.concept}</div>
+                        <div key={idx} className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
+                          <div className="flex justify-between items-center mb-2">
+                            <input
+                              type="text"
+                              value={mod.title}
+                              onChange={(e) => {
+                                const newManifest = { ...generatedManifest };
+                                if (newManifest.modules) newManifest.modules[idx].title = e.target.value;
+                                setGeneratedManifest(newManifest);
+                              }}
+                              className="font-bold text-indigo-600 text-sm bg-transparent border-b border-transparent hover:border-indigo-200 focus:border-indigo-500 outline-none w-1/3"
+                            />
+                            <div className="flex items-center gap-2 w-1/3 justify-end">
+                              <span className="text-xs text-gray-400 font-mono uppercase tracking-wide">Concept:</span>
+                              <input
+                                type="text"
+                                value={mod.concept}
+                                onChange={(e) => {
+                                  const newManifest = { ...generatedManifest };
+                                  if (newManifest.modules) newManifest.modules[idx].concept = e.target.value;
+                                  setGeneratedManifest(newManifest);
+                                }}
+                                className="text-xs text-gray-600 font-mono bg-transparent border-b border-transparent hover:border-gray-300 focus:border-indigo-500 outline-none text-right w-full"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="bg-slate-50 p-2 rounded border border-slate-100">
+                            <label className="text-[10px] uppercase text-slate-400 font-semibold mb-1 block">Socratic Question</label>
+                            <textarea
+                              value={mod.socraticQuestion}
+                              onChange={(e) => {
+                                const newManifest = { ...generatedManifest };
+                                if (newManifest.modules) newManifest.modules[idx].socraticQuestion = e.target.value;
+                                setGeneratedManifest(newManifest);
+                              }}
+                              className="w-full text-sm text-slate-600 italic bg-transparent border-transparent hover:bg-white hover:border-slate-200 rounded p-1 focus:ring-1 focus:ring-indigo-500 outline-none resize-none"
+                              rows={2}
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
 
-                    {generatedManifest.standards && generatedManifest.standards.length > 0 && (
-                      <div className="mt-4">
-                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Curriculum Standards</span>
-                        <div className="flex flex-wrap gap-2 mt-2">
-                          {generatedManifest.standards.map((std, i) => (
-                            <span key={i} className="text-xs bg-purple-100 text-purple-700 px-2 py-1 rounded border border-purple-200">{std}</span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
+                    {/* Terminology - Editable */}
                     {generatedManifest.vocabulary && generatedManifest.vocabulary.length > 0 && (
                       <div className="mt-4">
-                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Key Vocabulary</span>
-                        <div className="flex flex-wrap gap-2 mt-2">
-                          {generatedManifest.vocabulary.map((word, i) => (
-                            <span key={i} className="text-xs bg-amber-100 text-amber-800 px-2 py-1 rounded border border-amber-200">{word}</span>
+                        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider block mb-2">Vocabulary</span>
+                        <div className="grid grid-cols-1 gap-3">
+                          {generatedManifest.vocabulary.map((term, i) => (
+                            <div key={i} className="text-xs bg-amber-50 px-3 py-2 rounded border border-amber-100 flex flex-col gap-1">
+                              <input
+                                type="text"
+                                value={term}
+                                onChange={(e) => {
+                                  const newManifest = { ...generatedManifest };
+                                  if (newManifest.vocabulary) newManifest.vocabulary[i] = e.target.value;
+                                  setGeneratedManifest(newManifest);
+                                }}
+                                className="font-bold text-amber-900 bg-transparent border-b border-transparent hover:border-amber-300 focus:border-amber-500 outline-none"
+                              />
+                            </div>
                           ))}
                         </div>
                       </div>
                     )}
                   </div>
-
-                  {generatedManifest.approvedSites?.length > 0 && (
-                    <div>
-                      <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Approved Resources</span>
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        {generatedManifest.approvedSites.map((site, i) => (
-                          <span key={i} className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded">{site}</span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </div>
           </div>
-        )
-        }
+        )}
 
         {
           activeTab === 'settings' && (

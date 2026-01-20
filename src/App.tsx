@@ -12,6 +12,19 @@ function App() {
   const [activeManifest, setActiveManifest] = useState<LessonManifest | null>(null);
   const [isSessionUnlocked, setIsSessionUnlocked] = useState(false);
 
+  // Load persisted manifest on mount
+  React.useEffect(() => {
+    const savedManifest = localStorage.getItem('eduquest_teacher_manifest');
+    if (savedManifest) {
+      try {
+        const parsed = JSON.parse(savedManifest);
+        setActiveManifest(parsed);
+      } catch (e) {
+        console.error("Failed to parse saved manifest", e);
+      }
+    }
+  }, []);
+
   const handleUnlockSession = (manifest: LessonManifest) => {
     setActiveManifest(manifest);
     setIsSessionUnlocked(true);
