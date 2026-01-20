@@ -1,5 +1,5 @@
-import { GoogleGenAI, Type, Modality } from "@google/genai";
-import { LessonManifest, AdventureConfig } from "../types";
+import { GoogleGenAI, Type, Modality, Part } from "@google/genai";
+import { LessonManifest, AdventureConfig, Student } from "../types";
 import { SYSTEM_INSTRUCTION_TEACHER, SYSTEM_INSTRUCTION_STUDENT_BASE } from "../constants";
 import AudioWorker from './audioWorker?worker'; // Vite Worker Import
 
@@ -98,7 +98,7 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
   try {
     const promptText = `Create a lesson plan and adventure manifest for the topic: ${topic}. Target audience: 8th grade.`;
 
-    const parts: any[] = [{ text: promptText }];
+    const parts: Part[] = [{ text: promptText }];
 
     if (fileData) {
       parts.push({
@@ -209,58 +209,6 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
   }
 };
 
-export const chatWithSocraticAI = async (
-  history: { role: string; parts: { text: string }[] }[],
-  message: string,
-  config: AdventureConfig,
-  manifest: LessonManifest,
-  studentProfile?: { name: string; score: number }
-): Promise<string> => {
-  const ai = createClient();
-
-  let adaptabilityContext = "";
-  if (studentProfile) {
-    if (studentProfile.score < 70) {
-      adaptabilityContext = `STUDENT STATUS: NEEDS SUPPORT. Provide scaffolding and encouragement.`;
-    } else if (studentProfile.score > 85) {
-      adaptabilityContext = `STUDENT STATUS: EXCELLING. Challenge them with deeper questions.`;
-    }
-  }
-
-  const dynamicInstruction = `
-    ${SYSTEM_INSTRUCTION_STUDENT_BASE}
-    
-    CURRENT CONTEXT:
-    Student Name: ${studentProfile?.name || "Student"}
-    ${adaptabilityContext}
-    CURRENT CONTEXT:
-    Student Character: ${config.characterType}
-    Environment: ${config.environment}
-    Visual Style: ${config.visualStyle}
-    Lesson Topic: ${manifest.topic}
-    Core Concept Modules: ${JSON.stringify(manifest.modules)}
-    
-    Your goal is to guide them through the modules one by one.
-    Do not lecture. Ask questions.
-  `;
-
-  try {
-    const chat = ai.chats.create({
-      model: "gemini-3-flash-preview",
-      config: {
-        systemInstruction: dynamicInstruction,
-      },
-      history: history,
-    });
-
-    const response = await chat.sendMessage({ message: message });
-    return response.text || "I'm having trouble connecting to the adventure dimension. Try again?";
-  } catch (error) {
-    console.error("Error in chat:", error);
-    return "The connection to the AI core was interrupted. Please check your API key.";
-  }
-};
-
 export const streamChatWithSocraticAI = async (
   history: { role: string; parts: { text: string }[] }[],
   message: string,
@@ -268,7 +216,7 @@ export const streamChatWithSocraticAI = async (
   manifest: LessonManifest,
   onChunk: (text: string) => void,
   studentProfile?: { name: string; score: number },
-  onSentimentChange?: (sentiment: 'engaged' | 'bored' | 'frustrated' | 'confused' | 'excited') => void
+  onSentimentChange?: (sentiment: Student['currentSentiment']) => void
 ): Promise<string> => {
   const ai = createClient();
 
@@ -339,7 +287,7 @@ export const streamChatWithSocraticAI = async (
         if (sentimentMatch && onSentimentChange) {
           const sentimentState = sentimentMatch[1].toLowerCase();
           if (['engaged', 'bored', 'frustrated', 'confused', 'excited'].includes(sentimentState)) {
-            onSentimentChange(sentimentState as any);
+            onSentimentChange(sentimentState as Student['currentSentiment']);
           }
         }
 
@@ -432,7 +380,7 @@ const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
     const sampleRate = 24000; // Gemini 2.5 TTS native rate
 
     const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
-    buffer.copyToChannel(float32Data as any, 0);
+    buffer.copyToChannel(float32Data, 0);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -457,40 +405,5 @@ const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
     audioQueueStartTime += buffer.duration;
   } catch (err) {
     console.error("Error scheduling audio buffer:", err);
-  }
-};
-
-
-export const generateQuiz = async (manifest: LessonManifest, history: any[]): Promise<any[]> => {
-  const ai = createClient();
-  try {
-    const prompt = `
-       Based on the lesson "${manifest.topic}" and the adventure history provided, generate a 5-question multiple-choice quiz.
-       The questions should test the concepts covered in the modules: ${JSON.stringify(manifest.modules)}.
-       Assessment Context: The student just played through this adventure.
-       
-       OUTPUT JSON ONLY:
-       [
-         {
-           "question": "Question text",
-           "options": ["A", "B", "C", "D"],
-           "correctAnswer": "The correct option text"
-         }
-       ]
-     `;
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: { parts: [{ text: prompt }] },
-      config: { responseMimeType: "application/json" }
-    });
-
-    if (response.text) {
-      return JSON.parse(response.text);
-    }
-    return [];
-  } catch (e) {
-    console.error("Quiz gen error", e);
-    return [];
   }
 };
