@@ -4,7 +4,7 @@ from playwright.sync_api import Page, expect, sync_playwright
 
 def verify_toast_notification(page: Page):
     # 1. Arrange: Go to the app
-    page.goto("http://localhost:3001")
+    page.goto("http://localhost:3000")
 
     # Wait for the app to load
     page.wait_for_load_state("networkidle")
@@ -17,7 +17,7 @@ def verify_toast_notification(page: Page):
     expect(page.get_by_text("Design Your Hero")).to_be_visible()
 
     # Open Teacher Menu
-    page.get_by_text("Teacher Menu").click()
+    page.get_by_text("Prototype Tools").click()
 
     # Wait for menu to open
     expect(page.get_by_text("Select Student")).to_be_visible()

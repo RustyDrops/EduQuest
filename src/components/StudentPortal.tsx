@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Send, MapPin, User, Palette, Lock, Sparkles, Volume2, Award, ArrowLeft, ShieldCheck, ChevronDown, Play, Mic, X, Loader2, AlertCircle } from 'lucide-react';
-import Modal from './Modal';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem } from '../types';
 import { streamChatWithSocraticAI, generateAdventureImage, speakText, initializeAudio, stopAudio } from '../services/geminiService';
@@ -38,6 +37,18 @@ const MessageBubble = React.memo(({ text }: { text: string }) => {
   );
 });
 
+// Toast Component
+const Toast = ({ content }: { content: React.ReactNode | null }) => (
+  content ? (
+    <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[100] animate-in fade-in slide-in-from-top-5 duration-300 pointer-events-none">
+      <div className="bg-red-500/90 text-white px-6 py-3 rounded-full shadow-lg border border-red-400/50 backdrop-blur-md flex items-center gap-2 pointer-events-auto">
+        <AlertCircle className="w-5 h-5 flex-shrink-0" />
+        <span className="text-sm font-medium">{content}</span>
+      </div>
+    </div>
+  ) : null
+);
+
 const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifest, onBack }) => {
   const [currentState, setCurrentState] = useState<StudentState>(StudentState.SETUP);
   const [config, setConfig] = useState<AdventureConfig>({ characterType: '', environment: '', visualStyle: '' });
@@ -55,7 +66,6 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [isListening, setIsListening] = useState(false);
   const [currentImage, setCurrentImage] = useState<string>(selectedEnv.image || '');
   const [badges, setBadges] = useState<Badge[]>(INITIAL_BADGES);
-  const [showSRModal, setShowSRModal] = useState(false);
 
   // Badge/Reward State
   const [newBadge, setNewBadge] = useState<Badge | null>(null);
@@ -70,14 +80,14 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [preloadedImage, setPreloadedImage] = useState<string | null>(null);
 
   // Toast state
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastContent, setToastContent] = useState<React.ReactNode | null>(null);
 
   useEffect(() => {
-    if (toastMessage) {
-      const timer = setTimeout(() => setToastMessage(null), 3000);
+    if (toastContent) {
+      const timer = setTimeout(() => setToastContent(null), 5000);
       return () => clearTimeout(timer);
     }
-  }, [toastMessage]);
+  }, [toastContent]);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -168,7 +178,14 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         recognitionRef.current.start();
         setIsListening(true);
       } else {
-        setShowSRModal(true);
+        setToastContent(
+          <span>
+            Speech recognition not supported. Please use{' '}
+            <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer" className="underline hover:text-purple-200">
+              Chrome
+            </a>.
+          </span>
+        );
       }
     }
   };
@@ -205,7 +222,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       initializeAudio(); // Ensure audio is ready if dev unlock is used
       startAdventure(localManifest);
     } else {
-      setToastMessage("No lesson manifest is available to unlock.");
+      setToastContent("No lesson manifest is available to unlock.");
     }
   };
 
@@ -422,17 +439,6 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     setNewBadge(earnedBadge);
   };
 
-  const Toast = () => (
-    toastMessage ? (
-      <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[100] animate-in fade-in slide-in-from-top-5 duration-300 pointer-events-none">
-        <div className="bg-red-500/90 text-white px-6 py-3 rounded-full shadow-lg border border-red-400/50 backdrop-blur-md flex items-center gap-2">
-          <AlertCircle className="w-5 h-5" />
-          <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
-      </div>
-    ) : null
-  );
-
   const TeacherMenu = () => (
     <div className="absolute top-8 right-8 z-50">
       <div className="relative">
@@ -534,7 +540,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     return (
       <div className="min-h-screen bg-slate-900 text-white p-8 flex flex-col items-center justify-center relative">
         <TeacherMenu />
-        <Toast />
+        <Toast content={toastContent} />
         <button
           onClick={onBack}
           className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
@@ -672,7 +678,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     return (
       <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4 relative">
         <TeacherMenu />
-        <Toast />
+        <Toast content={toastContent} />
         <button
           onClick={onBack}
           className="absolute top-8 left-8 flex items-center text-slate-400 hover:text-white transition-colors group"
@@ -715,22 +721,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // --- VIEW: ADVENTURE (MAIN) ---
   return (
     <div className="h-screen bg-slate-950 text-white flex overflow-hidden relative">
-      {showSRModal && (
-        <Modal title="Speech Recognition Unavailable" onClose={() => setShowSRModal(false)}>
-          <div className="text-slate-400 text-sm space-y-4">
-            <p>
-              It seems your browser does not support the Web Speech API, which is needed for voice input.
-            </p>
-            <p>
-              For the best experience, we recommend using the latest version of{' '}
-              <a href="https://www.google.com/chrome/" target="_blank" rel="noopener noreferrer" className="text-purple-400 hover:underline">
-                Google Chrome
-              </a>
-              . You can still type your responses.
-            </p>
-          </div>
-        </Modal>
-      )}
+      <Toast content={toastContent} />
       {/* Teacher Menu Removed Here */}
 
       {/* Badge Earned Overlay */}
