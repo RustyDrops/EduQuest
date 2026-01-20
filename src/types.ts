@@ -7,6 +7,8 @@ export interface Student {
   weeklyGrowth: number;
   dailyGrowth: number;
   status: 'active' | 'offline';
+  currentSentiment?: 'engaged' | 'bored' | 'frustrated' | 'confused' | 'excited';
+  lastIntervention?: number;
 }
 
 export interface Badge {
@@ -40,6 +42,8 @@ export interface LessonManifest {
     socraticQuestion: string;
   }[];
   approvedSites: string[];
+  standards?: string[];
+  vocabulary?: string[];
 }
 
 export interface OptionItem {

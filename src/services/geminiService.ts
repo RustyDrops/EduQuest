@@ -73,9 +73,9 @@ export const initializeAudio = async () => {
 
 export const stopAudio = () => {
   const ctx = getAudioContext();
-  
+
   // 1. Invalidate any ongoing TTS streams
-  currentPlaybackId++; 
+  currentPlaybackId++;
 
   // 2. Stop all currently playing sources
   activeSources.forEach(source => {
@@ -89,7 +89,7 @@ export const stopAudio = () => {
 
   // 3. Reset the time cursor to NOW so next speech starts immediately
   if (ctx) {
-     audioQueueStartTime = ctx.currentTime;
+    audioQueueStartTime = ctx.currentTime;
   }
 };
 
@@ -101,12 +101,12 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
     const parts: any[] = [{ text: promptText }];
 
     if (fileData) {
-        parts.push({
-            inlineData: {
-                mimeType: fileData.mimeType,
-                data: fileData.data
-            }
-        });
+      parts.push({
+        inlineData: {
+          mimeType: fileData.mimeType,
+          data: fileData.data
+        }
+      });
     }
 
     const response = await ai.models.generateContent({
@@ -142,7 +142,7 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
     if (response.text) {
       // 1. Strip Markdown Code Blocks if present (Common Gemini behavior)
       let cleanJson = response.text.replace(/```json\n?|```/g, "").trim();
-      
+
       // 2. Parse JSON
       let parsed: any;
       try {
@@ -158,14 +158,16 @@ export const generateLessonManifest = async (topic: string, fileData?: { mimeTyp
         gradeLevel: String(parsed.gradeLevel || "Grade 8"),
         narrativeHook: String(parsed.narrativeHook || "Welcome to the adventure."),
         objectives: Array.isArray(parsed.objectives) ? parsed.objectives.map(String) : [],
-        modules: Array.isArray(parsed.modules) 
+        modules: Array.isArray(parsed.modules)
           ? parsed.modules.map((m: any) => ({
-              title: String(m?.title || "Untitled Module"),
-              concept: String(m?.concept || "General Concept"),
-              socraticQuestion: String(m?.socraticQuestion || "What do you think?")
-            }))
+            title: String(m?.title || "Untitled Module"),
+            concept: String(m?.concept || "General Concept"),
+            socraticQuestion: String(m?.socraticQuestion || "What do you think?")
+          }))
           : [],
-        approvedSites: Array.isArray(parsed.approvedSites) ? parsed.approvedSites.map(String) : []
+        approvedSites: Array.isArray(parsed.approvedSites) ? parsed.approvedSites.map(String) : [],
+        standards: Array.isArray(parsed.standards) ? parsed.standards.map(String) : [],
+        vocabulary: Array.isArray(parsed.vocabulary) ? parsed.vocabulary.map(String) : []
       };
     }
     return null;
@@ -180,17 +182,17 @@ export const generateAdventureImage = async (prompt: string, style: string, noTe
   try {
     let fullPrompt = `Scene description: ${prompt}. Art style: ${style}. High quality, immersive, educational context.`;
     if (noText) {
-        fullPrompt += " NO text, NO words, NO labels, NO typography, clear visual only.";
+      fullPrompt += " NO text, NO words, NO labels, NO typography, clear visual only.";
     }
-    
+
     const response = await ai.models.generateContent({
       model: "gemini-3-pro-image-preview",
       contents: { parts: [{ text: fullPrompt }] },
       config: {
         // No responseMimeType for image generation models generally
         imageConfig: {
-            aspectRatio: "1:1",
-            imageSize: "1K"
+          aspectRatio: "1:1",
+          imageSize: "1K"
         }
       }
     });
@@ -211,13 +213,26 @@ export const chatWithSocraticAI = async (
   history: { role: string; parts: { text: string }[] }[],
   message: string,
   config: AdventureConfig,
-  manifest: LessonManifest
+  manifest: LessonManifest,
+  studentProfile?: { name: string; score: number }
 ): Promise<string> => {
   const ai = createClient();
-  
+
+  let adaptabilityContext = "";
+  if (studentProfile) {
+    if (studentProfile.score < 70) {
+      adaptabilityContext = `STUDENT STATUS: NEEDS SUPPORT. Provide scaffolding and encouragement.`;
+    } else if (studentProfile.score > 85) {
+      adaptabilityContext = `STUDENT STATUS: EXCELLING. Challenge them with deeper questions.`;
+    }
+  }
+
   const dynamicInstruction = `
     ${SYSTEM_INSTRUCTION_STUDENT_BASE}
     
+    CURRENT CONTEXT:
+    Student Name: ${studentProfile?.name || "Student"}
+    ${adaptabilityContext}
     CURRENT CONTEXT:
     Student Character: ${config.characterType}
     Environment: ${config.environment}
@@ -251,14 +266,46 @@ export const streamChatWithSocraticAI = async (
   message: string,
   config: AdventureConfig,
   manifest: LessonManifest,
-  onChunk: (text: string) => void
+  onChunk: (text: string) => void,
+  studentProfile?: { name: string; score: number },
+  onSentimentChange?: (sentiment: 'engaged' | 'bored' | 'frustrated' | 'confused' | 'excited') => void
 ): Promise<string> => {
   const ai = createClient();
+
+  let adaptabilityContext = "";
+  if (studentProfile) {
+    if (studentProfile.score < 70) {
+      adaptabilityContext = `
+      STUDENT STATUS: NEEDS SUPPORT (Score: ${studentProfile.score})
+      ADAPTATION INSTRUCTION: The student is struggling. 
+      - Use simpler vocabulary and analogies.
+      - Break down questions into smaller steps.
+      - Be highly encouraging and supportive.
+      - Do NOT lower the standards, but provides more scaffolding.
+      `;
+    } else if (studentProfile.score > 85) {
+      adaptabilityContext = `
+      STUDENT STATUS: EXCELLING (Score: ${studentProfile.score})
+      ADAPTATION INSTRUCTION: The student is a high performer.
+      - Challenge them with deeper, second-order questions.
+      - Use more sophisticated vocabulary.
+      - Move faster through basic concepts.
+      - Expect high-quality reasoning.
+      `;
+    } else {
+      adaptabilityContext = `
+      STUDENT STATUS: BALANCED (Score: ${studentProfile.score})
+      ADAPTATION INSTRUCTION: Standard Socratic method.
+      `;
+    }
+  }
 
   const dynamicInstruction = `
     ${SYSTEM_INSTRUCTION_STUDENT_BASE}
 
     CURRENT CONTEXT:
+    Student Name: ${studentProfile?.name || "Student"}
+    ${adaptabilityContext}
     Student Character: ${config.characterType}
     Environment: ${config.environment}
     Visual Style: ${config.visualStyle}
@@ -281,12 +328,25 @@ export const streamChatWithSocraticAI = async (
     const result = await chat.sendMessageStream({ message: message });
     let fullText = "";
 
+    // @ts-ignore
     for await (const chunk of result.stream) {
-        const chunkText = chunk.text();
-        if (chunkText) {
-          fullText += chunkText;
-          onChunk(chunkText);
+      const chunkText = chunk.text();
+      if (chunkText) {
+        fullText += chunkText;
+
+        // Parse out any sentiment tags: [SENTIMENT: state]
+        const sentimentMatch = chunkText.match(/\[SENTIMENT:\s*(\w+)\]/i);
+        if (sentimentMatch && onSentimentChange) {
+          const sentimentState = sentimentMatch[1].toLowerCase();
+          if (['engaged', 'bored', 'frustrated', 'confused', 'excited'].includes(sentimentState)) {
+            onSentimentChange(sentimentState as any);
+          }
         }
+
+        // Clean text for UI
+        const cleanChunk = chunkText.replace(/\[SENTIMENT:\s*\w+\]/gi, '');
+        if (cleanChunk) onChunk(cleanChunk);
+      }
     }
 
     return fullText || "I'm having trouble connecting to the adventure dimension. Try again?";
@@ -300,11 +360,11 @@ export const streamChatWithSocraticAI = async (
 
 export const speakText = async (text: string) => {
   if (!text || text.trim().length === 0) return;
-  
+
   // Extra cleaning to ensure we don't speak tags if regex failed earlier
   let cleanText = text.replace(/\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi, '').trim();
   cleanText = cleanText.replace(/\*\*/g, '').replace(/\*/g, '');
-  
+
   if (cleanText.length === 0) return;
 
   const ctx = getAudioContext();
@@ -336,22 +396,22 @@ export const speakText = async (text: string) => {
         speechConfig: {
           voiceConfig: {
             // Switched to Kore (Female) as requested
-            prebuiltVoiceConfig: { voiceName: 'Kore' }, 
+            prebuiltVoiceConfig: { voiceName: 'Kore' },
           },
         },
       },
     });
 
     for await (const chunk of responseStream) {
-        // Check if we've been stopped/cancelled
-        if (myPlaybackId !== currentPlaybackId) {
-            break;
-        }
+      // Check if we've been stopped/cancelled
+      if (myPlaybackId !== currentPlaybackId) {
+        break;
+      }
 
-        const base64Audio = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-        if (base64Audio) {
-            await schedulePcmChunk(base64Audio, ctx);
-        }
+      const base64Audio = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (base64Audio) {
+        await schedulePcmChunk(base64Audio, ctx);
+      }
     }
   } catch (error) {
     console.error("TTS Stream Error:", error);
@@ -372,7 +432,7 @@ const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
     const sampleRate = 24000; // Gemini 2.5 TTS native rate
 
     const buffer = ctx.createBuffer(1, float32Data.length, sampleRate);
-    buffer.copyToChannel(float32Data, 0);
+    buffer.copyToChannel(float32Data as any, 0);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -380,13 +440,15 @@ const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
 
     // Track active sources for cancellation
     source.onended = () => {
-        activeSources.delete(source);
+      activeSources.delete(source);
     };
+
+
     activeSources.add(source);
 
     // Check again to ensure continuity
     if (audioQueueStartTime < ctx.currentTime) {
-        audioQueueStartTime = ctx.currentTime;
+      audioQueueStartTime = ctx.currentTime;
     }
 
     source.start(audioQueueStartTime);
@@ -395,5 +457,40 @@ const schedulePcmChunk = async (base64: string, ctx: AudioContext) => {
     audioQueueStartTime += buffer.duration;
   } catch (err) {
     console.error("Error scheduling audio buffer:", err);
+  }
+};
+
+
+export const generateQuiz = async (manifest: LessonManifest, history: any[]): Promise<any[]> => {
+  const ai = createClient();
+  try {
+    const prompt = `
+       Based on the lesson "${manifest.topic}" and the adventure history provided, generate a 5-question multiple-choice quiz.
+       The questions should test the concepts covered in the modules: ${JSON.stringify(manifest.modules)}.
+       Assessment Context: The student just played through this adventure.
+       
+       OUTPUT JSON ONLY:
+       [
+         {
+           "question": "Question text",
+           "options": ["A", "B", "C", "D"],
+           "correctAnswer": "The correct option text"
+         }
+       ]
+     `;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3-flash-preview",
+      contents: { parts: [{ text: prompt }] },
+      config: { responseMimeType: "application/json" }
+    });
+
+    if (response.text) {
+      return JSON.parse(response.text);
+    }
+    return [];
+  } catch (e) {
+    console.error("Quiz gen error", e);
+    return [];
   }
 };

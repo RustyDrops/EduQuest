@@ -5,6 +5,8 @@ import TeacherPortal from './components/TeacherPortal';
 import StudentPortal from './components/StudentPortal';
 import { AppMode, LessonManifest } from './types';
 
+import landingBg from './assets/images/landing_background.png';
+
 function App() {
   const [mode, setMode] = useState<AppMode>(AppMode.LANDING);
   const [activeManifest, setActiveManifest] = useState<LessonManifest | null>(null);
@@ -20,8 +22,8 @@ function App() {
 
   if (mode === AppMode.TEACHER) {
     return (
-      <TeacherPortal 
-        onUnlockSession={handleUnlockSession} 
+      <TeacherPortal
+        onUnlockSession={handleUnlockSession}
         isSessionUnlocked={isSessionUnlocked}
         onBack={() => setMode(AppMode.LANDING)}
       />
@@ -30,9 +32,9 @@ function App() {
 
   if (mode === AppMode.STUDENT) {
     return (
-      <StudentPortal 
-        isUnlocked={isSessionUnlocked} 
-        lessonManifest={activeManifest} 
+      <StudentPortal
+        isUnlocked={isSessionUnlocked}
+        lessonManifest={activeManifest}
         onBack={() => setMode(AppMode.LANDING)}
       />
     );
@@ -45,11 +47,11 @@ function App() {
         <div className="font-bold text-2xl text-indigo-600 tracking-tight">EduQuest</div>
       </nav>
 
-      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-[url('https://images.unsplash.com/photo-1614728263952-84ea256f9679?q=80&w=1920&auto=format&fit=crop')] bg-cover bg-center relative">
+      <div className="flex-1 flex flex-col items-center justify-center p-6 bg-cover bg-center relative" style={{ backgroundImage: `url(${landingBg})` }}>
         <div className="absolute inset-0 bg-white/90 backdrop-blur-sm"></div>
-        
+
         <div className="relative z-10 max-w-4xl w-full text-center space-y-12">
-          
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-2xl mx-auto">
             <button
               onClick={() => setMode(AppMode.TEACHER)}
@@ -83,7 +85,7 @@ function App() {
               </p>
             </button>
           </div>
-          
+
         </div>
       </div>
     </div>
