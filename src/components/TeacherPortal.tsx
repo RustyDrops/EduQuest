@@ -83,10 +83,9 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
           updatedStudents.forEach(u => {
             const idx = merged.findIndex(s => s.id === u.id);
             if (idx >= 0) {
-              const { name, ...updateData } = u; // Don't overwrite the real name with the character name
-              merged[idx] = { ...merged[idx], ...updateData, status: 'online' }; // Force online if receiving update
+              const { name, ...updateData } = u;
+              merged[idx] = { ...merged[idx], ...updateData, status: 'online' };
             } else {
-              // New student
               merged.push({
                 ...u,
                 status: 'online',
@@ -96,9 +95,6 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
               });
             }
           });
-          // Mark others as offline if no update for 10s? 
-          // (SocketIO handles disconnects, so they should be removed from list)
-          // But we want to keep them visible as offline.
           return merged.map(s => {
             const found = updatedStudents.find(u => u.id === s.id);
             return found ? { ...s, ...found, status: 'online' } : { ...s, status: 'offline' };
@@ -115,11 +111,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
 
       socketService.onChatMessage((msg) => {
         console.log("Teacher received chat", msg);
-        const studentId = msg.fromId || 'unknown'; // Needs to come from Msg
-        // We need to ensure we map 'fromName' or ID correctly
-        // If from 'Teacher', it's an echo.
-
-        // Update history
+        const studentId = msg.fromId || 'unknown';
         setChatHistory(prev => {
           const studentHist = prev[studentId] || [];
           return {
@@ -131,10 +123,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
     }
 
     return () => {
-      // Optionally disconnect or just stop listening
-      socketService.off('student_update');
-      socketService.off('call_status');
-      socketService.off('chat_message');
+      socketService.disconnect();
     };
   }, [isLiveMonitoring]);
 
@@ -423,6 +412,23 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
               >
                 <Unlock className="w-4 h-4" /> Unlock Session
               </button>
+
+              <div className="mt-3 flex items-center justify-between px-1">
+                <span className="text-xs font-medium text-purple-600 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" /> Gemini 2.5 Live
+                </span>
+                <button
+                  onClick={() => {
+                    const newManifest = { ...generatedManifest };
+                    newManifest.useLiveMode = !newManifest.useLiveMode;
+                    setGeneratedManifest(newManifest);
+                  }}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none ${generatedManifest.useLiveMode ? 'bg-purple-600' : 'bg-gray-200'}`}
+                >
+                  <span className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${generatedManifest.useLiveMode ? 'translate-x-5' : 'translate-x-1'}`} />
+                </button>
+              </div>
+
               <p className="text-xs text-center text-gray-400 mt-2">Ready: {generatedManifest.topic}</p>
             </div>
           )}
@@ -504,8 +510,21 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                     // Stuck Timer Calculation (Mock logic: if sentiment is negative, show timer)
                     const isStuck = ['frustrated', 'confused', 'bored'].includes(sentiment) && !isOffline;
 
-                    // Session Timer (Mock logic based on "last update" or random for prototype)
-                    const sessionTime = Math.floor(Math.random() * 30) + 5; // Mock 5-35 mins
+                    // Session Timer Calculation
+                    let durationLabel = '';
+                    if (student.start_time) {
+                      // Current time in seconds (server is seconds)
+                      // If start_time is from python time.time(), it's seconds.
+                      // We need to sync clocks roughly, but relative duration is fine.
+                      // We will use the client's current time vs the server's start time (assuming roughly synced clocks)
+                      // Or better, just diff it.
+                      const now = Date.now() / 1000;
+                      const diffMin = Math.floor((now - student.start_time) / 60);
+                      if (diffMin < 1) durationLabel = '< 1m';
+                      else durationLabel = `${diffMin}m`;
+                    } else {
+                      durationLabel = '--';
+                    }
 
                     const isSelected = selectedStudentId === student.id;
 
@@ -539,7 +558,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
                             {!isOffline && (
                               <div className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full ${isStuck ? 'bg-red-500/80 text-white animate-pulse' : 'bg-black/40 text-indigo-200'}`}>
                                 <Clock className="w-3 h-3" />
-                                <span>{isStuck ? '2m (Stuck)' : `${sessionTime}m`}</span>
+                                <span>{isStuck ? 'Stuck' : durationLabel}</span>
                               </div>
                             )}
                           </div>
@@ -615,6 +634,17 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
 
                         {/* 3. Chat Column */}
                         <div className="flex-1 flex flex-col gap-2">
+                          {/* Chat Header with End Button */}
+                          <div className="flex justify-between items-center bg-white/5 p-2 rounded-lg">
+                            <span className="text-xs font-bold text-indigo-300">Live Chat</span>
+                            <button
+                              onClick={() => handleEndChat(student.id)}
+                              className="text-xs bg-red-500/80 hover:bg-red-600 text-white px-2 py-1 rounded flex items-center gap-1 transition-colors"
+                            >
+                              <X className="w-3 h-3" /> End Session
+                            </button>
+                          </div>
+
                           <div className="flex-1 bg-black/40 rounded-lg p-3 overflow-y-auto space-y-2 border border-white/5">
                             {(chatHistory[student.id] || []).map((msg, i) => (
                               <div key={i} className={`flex ${msg.from === 'Teacher' ? 'justify-end' : 'justify-start'}`}>

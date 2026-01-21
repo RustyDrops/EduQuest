@@ -46,6 +46,7 @@ export interface LessonManifest {
   approvedSites: string[];
   standards: string[];
   vocabulary: string[];
+  useLiveMode?: boolean;
 }
 
 export interface OptionItem {

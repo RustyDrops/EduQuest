@@ -28,18 +28,29 @@ class SocketService {
     connect() {
         if (this.socket) return;
 
-        this.socket = io(URL, {
-            transports: ['websocket'],
-            upgrade: false
-        });
+        try {
+            this.socket = io(URL, {
+                transports: ['websocket'],
+                upgrade: false,
+                reconnectionAttempts: 3, // Limit attempts to avoid console spam
+                timeout: 5000
+            });
 
-        this.socket.on('connect', () => {
-            console.log('✅ Connected to Real-Time Server');
-        });
+            this.socket.on('connect', () => {
+                console.log('✅ Connected to Real-Time Server');
+            });
 
-        this.socket.on('disconnect', () => {
-            console.log('❌ Disconnected from Real-Time Server');
-        });
+            this.socket.on('connect_error', (err) => {
+                // Silently handle connection errors to avoid red console spam if backend is missing
+                console.warn('⚠️ Real-Time Server not available (Teacher Dashboard features disabled). Run python backend to enable.');
+            });
+
+            this.socket.on('disconnect', () => {
+                console.log('❌ Disconnected from Real-Time Server');
+            });
+        } catch (e) {
+            console.warn('Socket init failed', e);
+        }
     }
 
     disconnect() {

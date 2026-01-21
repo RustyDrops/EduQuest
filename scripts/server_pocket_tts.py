@@ -241,10 +241,15 @@ def handle_pulse(data):
         print(f"✨ New Student Detected: {data.get('name')}")
     
     # Update state
+    # Preserve start_time if exists, else set current time
+    existing = STUDENTS.get(sid, {})
+    start_time = existing.get('start_time', time.time())
+    
     STUDENTS[sid] = {
         **data,
         'sid': sid,
-        'last_update': time.time()
+        'last_update': time.time(),
+        'start_time': start_time
     }
     
     # Broadcast to teachers immediately (or throttle in prod)

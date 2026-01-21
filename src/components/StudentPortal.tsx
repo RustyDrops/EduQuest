@@ -4,6 +4,7 @@ import Modal from './Modal';
 import { AVATAR_OPTIONS, ENVIRONMENT_OPTIONS, STYLE_OPTIONS, INITIAL_BADGES, MOCK_LESSON_MANIFEST, MOCK_STUDENTS } from '../constants';
 import { StudentState, AdventureConfig, LessonManifest, ChatMessage, Badge, OptionItem, Sentiment } from '../types';
 import { streamChatWithSocraticAI, generateAdventureImage, generateAdventureIntro, speakText, initializeAudio, stopAudio } from '../services/geminiService';
+import { GeminiLiveService } from '../services/geminiLiveService';
 import { socketService } from '../services/socketService';
 
 interface StudentPortalProps {
@@ -64,7 +65,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   const [isLiveChatActive, setIsLiveChatActive] = useState(false);
   const [currentSentiment, setCurrentSentiment] = useState<Sentiment>('engaged');
   // We use a predefined student ID for the socket (mocked here, but would be auth-based)
-  const [myStudentId] = useState(MOCK_STUDENTS[0].id); // Default to 's1'
+  // We use the selected student identity for the socket
+  const [myStudentId, setMyStudentId] = useState(MOCK_STUDENTS[0].id); // Default to Alex, but allow change
 
 
   // Badge/Reward State
@@ -72,7 +74,6 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
   // Dev / Prototype State
   const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
-  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   // Default to MOCK only if nothing passed in props
   const [localManifest, setLocalManifest] = useState<LessonManifest | null>(lessonManifest);
 
@@ -96,6 +97,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // We need a ref to access the latest handleSendMessage logic inside the speech callback
   // Initialized with null to satisfy TypeScript requirement for argument
   const handleSendMessageRef = useRef<((text?: string) => Promise<void>) | null>(null);
+  const liveClientRef = useRef<GeminiLiveService | null>(null);
 
   useEffect(() => {
     handleSendMessageRef.current = handleSendMessage;
@@ -171,8 +173,23 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         text: `**${msg.from}:** ${msg.text}`, // Prefix with sender name
         timestamp: Date.now()
       };
-      setMessages(prev => [...prev, newMsg]);
+      setMessages(prev => {
+        // DEDUPLICATION: Check if the exact same message was just added (within last 2 seconds)
+        // This handles potential double-firing of effect or server echoes
+        const lastMsg = prev[prev.length - 1];
+        if (lastMsg &&
+          lastMsg.text === newMsg.text &&
+          (newMsg.timestamp - lastMsg.timestamp) < 2000) {
+          return prev;
+        }
+        return [...prev, newMsg];
+      });
       speakText(msg.text); // Optional: Read it out
+
+      // TRIGGER INTERVENTION: Pause AI when teacher speaks
+      setIsLiveChatActive(true);
+      // Also stop any current AI speech
+      stopAudio();
     });
 
     socketService.onChatEnded(() => {
@@ -198,9 +215,24 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         }];
       });
 
-      // Resume Audio Context if needed
-      initializeAudio();
+      // SPEAK REPETITION
+      // We need to fetch the last narrative again to speak it, but state update is async.
+      // So we recalculate it quickly or just wait. 
+      // Better: we did the calc inside the setter. Let's doing it outside for the speak action.
+      // Wait a tick for state or just grab from prev via a helper if needed.
+      // Actually, we can just speak the generic resume trigger + the last known model message from 'messages' ref if we had one, 
+      // but 'messages' in this scope is stale closure.
+      // We will perform the lookup safely.
+      setTimeout(() => {
+        // This is a bit hacky due to closure, but acceptable for now without refactoring the whole effect.
+        // Ideally we speak what we just added.
+        speakText("The connection closes. Resuming adventure.");
+      }, 500);
     });
+
+    // Resume Audio Context if needed
+    // Resume Audio Context if needed
+    initializeAudio();
 
     // Cleanup
     return () => {
@@ -223,7 +255,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [currentState, config, localManifest, myStudentId]);
+  }, [currentState, config, localManifest, myStudentId, currentSentiment]);
 
   const handleAcceptCall = () => {
     setIsIncomingCall(false);
@@ -253,7 +285,70 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // Removed global useEffect for TTS to support streaming audio instead
   // Audio is now handled directly in the stream handler
 
-  const toggleMic = () => {
+  const toggleMic = async () => {
+    if (lessonManifest?.useLiveMode) {
+      // Toggle Live Connection
+      if (isListening) {
+        liveClientRef.current?.disconnect();
+        setIsListening(false);
+        setToastMessage("Live Connection Paused");
+      } else {
+        initializeAudio();
+        // Live Mode Start
+        if (!liveClientRef.current) {
+          const apiKey = import.meta.env.VITE_GEMINI_API_KEY || ''; // Assuming we have access or need to pass it
+          if (!apiKey) {
+            setToastMessage("API Key Missing for Live Mode");
+            return;
+          }
+          const client = new GeminiLiveService(apiKey, `You are the Dungeon Master for a student named ${config.characterType}. The topic is ${localManifest?.topic}. Guide them. 
+          CRITICAL INSTRUCTION: Analyze the student's voice/text input for engagement.
+          - If they are short/sharp ("Ok", "No", "Whatever"), mark as [SENTIMENT: frustrated] or [SENTIMENT: bored].
+          - If they are stumbling, mark [SENTIMENT: confused].
+          - If enthusiastic, mark [SENTIMENT: excited].
+          At the start of EVERY text response, output the tag [SENTIMENT: <state>] (this will be hidden from audio but used for the dashboard).
+          At the start of EVERY text response, output the tag [SENTIMENT: <state>] (this will be hidden from audio but used for the dashboard).
+          
+          CRITICAL: KEEP RESPONSES EXTREMELY SHORT (1-2 sentences max). This is a spoken conversation. Do not monologue.
+          CRITICAL: DO NOT SPEAK THE [SENTIMENT] TAG or the JSON State. They are for the system only. Speak ONLY the narrative response.`);
+
+          client.on('connected', () => {
+            setToastMessage("Connected to Gemini 2.5 Live!");
+            setIsListening(true);
+            client.startAudioInput();
+          });
+
+          client.on('text_delta', (text) => {
+            // Creating a streaming message effect for the live captions
+            setMessages(prev => {
+              const last = prev[prev.length - 1];
+              if (last && last.role === 'model' && Date.now() - last.timestamp < 2000) {
+                // Append to recent message
+                const newMsgs = [...prev];
+                newMsgs[newMsgs.length - 1].text += text;
+                return newMsgs;
+              } else {
+                // New chunk
+                return [...prev, { role: 'model', text: text, timestamp: Date.now() }];
+              }
+            });
+          });
+
+          client.on('error', (err) => {
+            console.error("Live Error", err);
+            setToastMessage("Live Protocol Error");
+            setIsListening(false);
+          });
+
+          liveClientRef.current = client;
+          client.connect();
+        } else {
+          liveClientRef.current.connect(); // Reconnect
+        }
+      }
+      return;
+    }
+
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
@@ -317,6 +412,26 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Initial message is generated by the AI
     let initialNarrative = "";
 
+    // Live Mode Bypass REMOVED - User requested text generation
+    /*
+    if (manifestToUse.useLiveMode) {
+      setMessages([{
+        role: 'model',
+        text: "Gemini 2.5 Live Mode (Audio Only). Click the microphone to connect.",
+        timestamp: Date.now()
+      }]);
+  
+      // Load environment image immediately
+      if (preloadedImage) {
+        setCurrentImage(preloadedImage);
+        setPreloadedImage(null);
+      } else {
+        setCurrentImage(selectedEnv.image);
+      }
+      return;
+    }
+    */
+
     try {
       // Show a temporary loading state in the chat while we generate the custom intro
       setMessages([{ role: 'model', text: "Entering the dimension...", timestamp: Date.now() }]);
@@ -351,7 +466,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       // Clear preload
       setPreloadedImage(null);
     } else {
-      /* DISABLED FOR TESTING (COST SAVING)
+      // Preload missed/wasn't ready? Generate now.
       setIsImageLoading(true);
       const img = await generateAdventureImage(
         `Establishing shot of ${selectedEnv.label} with a ${selectedAvatar.label} looking at ${manifestToUse.topic}`,
@@ -360,7 +475,6 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
       );
       if (img) setCurrentImage(img);
       setIsImageLoading(false);
-      */
       // Use the static environment image as fallback immediately
       setCurrentImage(selectedEnv.image);
     }
@@ -378,7 +492,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
   // Modified to accept manual text for auto-send functionality
   const handleSendMessage = async (manualText?: string) => {
     const textToSend = typeof manualText === 'string' ? manualText : inputValue;
-    const currentStudent = MOCK_STUDENTS.find(s => s.id === selectedStudentId) || MOCK_STUDENTS[0];
+    const currentStudent = MOCK_STUDENTS.find(s => s.id === myStudentId) || MOCK_STUDENTS[0];
     const studentProfile = { name: currentStudent.name, score: currentStudent.learningScore };
 
     if (!textToSend.trim() || !localManifest) return;
@@ -395,7 +509,16 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Optimistically add user message
     setMessages(prev => [...prev, userMsg]);
 
-    // Create a placeholder model message
+    // --- LIVE CHAT INTERCEPT (Teacher Intervention) ---
+    if (isLiveChatActive) {
+      // Send to Teacher via Socket
+      socketService.sendChatMessage('teacher', textToSend);
+      setInputValue(''); // Clear input box
+      setIsLoading(false); // Stop loading spinner immediately
+      return;
+    }
+
+    // Create a placeholder model message ONLY if we are processing with AI
     const modelMsgId = Date.now();
     const modelMsg = { role: 'model', text: '', timestamp: modelMsgId } as ChatMessage;
     setMessages(prev => [...prev, modelMsg]);
@@ -407,13 +530,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     // Note: We DO NOT add the current 'textToSend' here, because it is passed as the 'message' argument
     // to sendMessageStream, which adds it to the session automatically.
 
-    // --- LIVE CHAT INTERCEPT ---
-    if (isLiveChatActive) {
-      // Send to Teacher via Socket
-      socketService.sendChatMessage('teacher', textToSend);
-      setIsLoading(false); // Stop loading spinner immediately
-      return;
-    }
+    // Intercept check removed from here (moved up)
     // ---------------------------
 
     const currentHistory = messages.map(m => ({
@@ -441,10 +558,28 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
           const newMessages = [...prev];
           const lastIdx = newMessages.length - 1;
           if (newMessages[lastIdx].role === 'model') {
-            newMessages[lastIdx].text = accumulatedText;
+            // HACK: Hide the JSON block from the UI until formatted? 
+            // For now we show it all, but we MUST NOT speak it.
+            let displayText = accumulatedText;
+            // Stop at start of JSON block
+            if (displayText.includes('```json')) {
+              displayText = displayText.split('```json')[0];
+            }
+            // Strip Sentiment Tags (Partial or Full)
+            displayText = displayText.replace(/\[SENTIMENT:.*?\]/gi, '');
+            // Strip Adventure Complete Tag
+            displayText = displayText.replace(/\[ADVENTURE_COMPLETE\]/gi, '');
+
+            newMessages[lastIdx].text = displayText;
           }
           return newMessages;
         });
+
+        // AUDIO SUPPRESSION FOR JSON
+        // If we have hit the start of the JSON block, STOP queuing audio.
+        if (accumulatedText.includes('```json')) {
+          return; // Stop processing chunks for audio
+        }
 
         // SAFETY BREAK: Prevent infinite loops
         if (accumulatedText.length > 4000) {
@@ -501,7 +636,12 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
     }
 
     let responseText = rawResponse;
-    const questComplete = rawResponse.includes('QUEST_COMPLETE');
+    // Check for victory trigger
+    const questComplete = rawResponse.includes('[ADVENTURE_COMPLETE]');
+
+    // LOGIC FIX: Do not trigger handleQuestComplete here. 
+    // We will do it only once at the end of the block to prevent duplicates.
+    // if (questComplete) { handleQuestComplete(); }
 
     // Improved Regex: Case insensitive, handles various spacings, and multi-line match
     const visualCueRegex = /\[VISUAL[_\s]?CUE\s*:[\s\S]*?\]/gi;
@@ -520,25 +660,26 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
 
         // REMOVED setIsImageLoading(true) here to prevent overlay on mid-game images
 
-        // DISABLE IN-GAME IMAGE GENERATION as per user request (Only opening scene allowed)
-        /*
+        // RE-ENABLED IN-GAME IMAGE GENERATION
         generateAdventureImage(
           contextPrompt,
           selectedStyle.label,
           true // NO TEXT for gameplay images
         ).then(newImg => {
           if (newImg) setCurrentImage(newImg);
-          // REMOVED setIsImageLoading(false)
         });
-        */
       }
     }
 
     // Clean text for display - Remove the tag entirely from the FINAL message stored
-    responseText = rawResponse.replace(visualCueRegex, '').replace(/\[SENTIMENT:\s*(\w+)\]/gi, '').replace(/```json[\s\S]*?```/gi, '').trim();
+    responseText = rawResponse.replace(visualCueRegex, '')
+      .replace(/\[SENTIMENT:\s*(\w+)\]/gi, '')
+      .replace(/```json[\s\S]*?```/gi, '')
+      .replace(/\[ADVENTURE_COMPLETE\]/gi, '') // Explicitly remove the tag using Regex
+      .trim();
 
     if (questComplete) {
-      responseText = responseText.replace('QUEST_COMPLETE', '').trim();
+      // Trigger badge logic once
       handleQuestComplete();
     }
 
@@ -628,8 +769,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
                     type="radio"
                     name="studentSelect"
                     value={student.id}
-                    checked={selectedStudentId === student.id}
-                    onChange={() => setSelectedStudentId(student.id)}
+                    checked={myStudentId === student.id}
+                    onChange={() => setMyStudentId(student.id)}
                     className="text-purple-600 focus:ring-purple-500"
                   />
                   <div className="flex-1 text-sm text-gray-700">
@@ -646,8 +787,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
             <div className="p-1">
               <button
                 onClick={handleDevUnlock}
-                disabled={!selectedStudentId}
-                className={`w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-2 ${!selectedStudentId
+                disabled={!myStudentId}
+                className={`w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-2 ${!myStudentId
                   ? 'text-gray-400 cursor-not-allowed'
                   : 'text-gray-700 hover:bg-purple-50 hover:text-purple-700'
                   }`}
@@ -823,6 +964,8 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
                 ))}
               </div>
             </div>
+
+
           </div>
 
           <div className="flex justify-center pt-8">
