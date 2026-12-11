@@ -296,7 +296,7 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         initializeAudio();
         // Live Mode Start
         if (!liveClientRef.current) {
-          const apiKey = import.meta.env.VITE_GEMINI_API_KEY || ''; // Assuming we have access or need to pass it
+          const apiKey = process.env.API_KEY || import.meta.env.VITE_GEMINI_API_KEY || '';
           if (!apiKey) {
             setToastMessage("API Key Missing for Live Mode");
             return;
@@ -474,9 +474,11 @@ const StudentPortal: React.FC<StudentPortalProps> = ({ isUnlocked, lessonManifes
         false // Allow text for first image
       );
       if (img) setCurrentImage(img);
+      else {
+        // Use the static environment image only as fallback when generation produced no image
+        setCurrentImage(selectedEnv.image);
+      }
       setIsImageLoading(false);
-      // Use the static environment image as fallback immediately
-      setCurrentImage(selectedEnv.image);
     }
   };
 

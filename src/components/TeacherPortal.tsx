@@ -25,6 +25,10 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   const [generatedManifest, setGeneratedManifest] = useState<LessonManifest | null>(null);
   const [jsonInput, setJsonInput] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
+  // Set by handleJsonChange when a manifest change originates from the JSON
+  // editor, so the [generatedManifest] effect does not rewrite jsonInput
+  // (which would reformat text mid-typing and jump the cursor).
+  const jsonInputRef = useRef(false);
 
   const [generationError, setGenerationError] = useState<string | null>(null);
   const [vocabInput, setVocabInput] = useState('');
@@ -265,11 +269,15 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
   React.useEffect(() => {
     if (generatedManifest) {
       localStorage.setItem('eduquest_teacher_manifest', JSON.stringify(generatedManifest));
-      // Sync JSON view if not currently editing (or on initial load)
-      // We check if the parsed jsonInput is different to avoid cursor jumping if we were to sync 2-way constantly
-      // But here we just set it on generation or load.
+      if (jsonInputRef.current) {
+        // Manifest came from the JSON editor itself; jsonInput already
+        // holds the user's text, so don't rewrite it. Clear and skip sync.
+        jsonInputRef.current = false;
+        return;
+      }
       setJsonInput(JSON.stringify(generatedManifest, null, 2));
     } else {
+      jsonInputRef.current = false;
       localStorage.removeItem('eduquest_teacher_manifest');
       setJsonInput('');
     }
@@ -282,6 +290,7 @@ const TeacherPortal: React.FC<TeacherPortalProps> = ({ onUnlockSession, isSessio
       const parsed = JSON.parse(newVal);
       setJsonError(null);
       // Update the actual manifest state so the "Unlock" button works with new data
+      jsonInputRef.current = true;
       setGeneratedManifest(parsed);
     } catch (err) {
       setJsonError("Invalid JSON format. Please check syntax.");
